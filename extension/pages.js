@@ -19,6 +19,11 @@ export function readPage(section) {
     if (line.startsWith('@@NUMBER')) page.number = line.slice(8).trim();
     else if (line.startsWith('@@HEADER')) page.header = line.slice(8).trim();
     else if (line.startsWith('@@NOTES')) target = page.notes;
+    else if (line.startsWith('@@PHOTO')) {
+      // Four numbers out of 1000: top, left, bottom, right
+      const box = (line.match(/\d+/g) ?? []).map(Number);
+      target.push({ kind: 'photo', text: '', box: box.length === 4 ? box : null });
+    }
     else if (line.startsWith('@@RULE')) target.push({ kind: 'rule', text: '' });
     else if (line.startsWith('|') && /^[|\-: ]+$/.test(line)) continue;
     else if (line.startsWith('# ')) target.push({ kind: 'title', text: line.slice(2) });

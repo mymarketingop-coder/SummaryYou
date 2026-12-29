@@ -1,3 +1,5 @@
+@font-face { font-family: Amiri; src: url(fonts/Amiri-Regular.ttf); }
+@font-face { font-family: Amiri; src: url(fonts/Amiri-Bold.ttf); font-weight: bold; }
 :root { --green: #0f766e; --orange: #f59e0b; }
 * { box-sizing: border-box; }
 body { margin: 0; background: #eef2f1; color: #17201f; font: 16px/1.5 system-ui, sans-serif; }
@@ -21,7 +23,12 @@ progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
 
 /* The result: sheets of paper */
 .sheet { background: #fff; margin: 16px auto; box-shadow: 0 1px 8px #0002; font-family: Georgia, "Times New Roman", "Amiri", serif; color: #000; }
-.page { display: flex; flex-direction: column; padding: 8.5% 10%; position: relative; font-size: 12pt; line-height: 1.35; }
+.page { display: flex; flex-direction: column; position: relative; line-height: 1.35; }
+.sheet[lang=ar] { font-family: Amiri, "Traditional Arabic", serif; line-height: 1.6; }
+.sheet[lang=ar] p, .sheet[lang=ar] h3, .sheet[lang=ar] h4 { margin-bottom: .3em; }
+.photo { margin: 0 0 .5em; flex: none; }
+.photo img { display: block; max-width: 100%; height: auto; }
+.page > img.whole { width: 100%; height: 100%; object-fit: contain; }
 .page > header, .page > footer { position: absolute; left: 0; right: 0; text-align: center; font-size: 9pt; }
 .page > header { top: 3%; }
 .page > footer { bottom: 2.5%; }
@@ -38,7 +45,7 @@ progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
 @media print {
   body { background: #fff; }
   main { display: none; }
-  .sheet { margin: 0; box-shadow: none; }
+  .sheet { margin: 0 auto; box-shadow: none; }
   .page { break-after: page; }
   .page:last-child { break-after: auto; }
 }

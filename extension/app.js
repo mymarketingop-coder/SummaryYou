@@ -1,6 +1,7 @@
 import * as pdfjs from './lib/pdf.min.mjs';
 import { ask } from './gemini.js';
 import { element, readPage, splitPages } from './pages.js';
+import { cut, measure } from './layout.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
 
@@ -139,7 +140,8 @@ async function translatePages(key, numbers, language, signal) {
     "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the running header. " +
     "Then the main text: '# ' for chapter titles, '## ' for section titles, '- ' for list items, one " +
     "'| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where a horizontal line " +
-    "separates parts of the text. If the page has footnotes or annexes set apart at its foot, put a line " +
+    "separates parts of the text. Where a photograph, drawing, map or chart stands, put a line '@@PHOTO ymin xmin " +
+    "ymax xmax' with its box in thousandths of the page, in its place among the paragraphs. If the page has footnotes or annexes set apart at its foot, put a line " +
     "'@@NOTES' and then them, with the same reference marks. Return only this.";
   const images = [];
   for (const number of numbers) images.push(await picture(number));
@@ -159,7 +161,7 @@ async function translatePages(key, numbers, language, signal) {
 
 async function translate(key, from, to, language, signal) {
   const total = to - from + 1;
-  const id = n => `${book.name}|${book.size}|${language}|page|${n}`;
+  const id = n => `${book.name}|${book.size}|${language}|page2|${n}`;
   const texts = new Map();
   for (let n = from; n <= to; n++) {
     const kept = await load(id(n));
@@ -190,56 +192,131 @@ async function translate(key, from, to, language, signal) {
   }
 }
 
+/** The pictures of the page, at the places where the translation says or the file tells. */
+async function placePictures(page, layout, content) {
+  const marks = [...content.body, ...content.notes].filter(block => block.kind === 'photo');
+  let rects = layout.pictures;
+  if (!rects.length) {
+    // A scanned page: only the service can tell where its pictures are
+    rects = marks.filter(mark => mark.box).map(({ box: [top, left, bottom, right] }) => ({
+      x: left / 1000 * layout.width, y: top / 1000 * layout.height,
+      w: (right - left) / 1000 * layout.width, h: (bottom - top) / 1000 * layout.height,
+    })).filter(r => r.w > 10 && r.h > 10 && r.w * r.h < layout.width * layout.height * 0.95);
+    for (const mark of marks) mark.kind = 'gone';
+    marks.filter(mark => mark.box).slice(0, rects.length).forEach((mark, i) => Object.assign(mark, { kind: 'photo', rect: rects[i] }));
+  } else {
+    marks.forEach((mark, i) => (rects[i] ? (mark.rect = rects[i]) : (mark.kind = 'gone')));
+    // Pictures the translation did not mention go where their height on the page puts them
+    for (const rect of rects.slice(marks.length)) {
+      content.body.splice(Math.round(rect.y / layout.height * content.body.length), 0, { kind: 'photo', rect });
+    }
+  }
+  const placed = [...content.body, ...content.notes].filter(block => block.kind === 'photo');
+  const sources = await cut(page, placed.map(block => block.rect));
+  placed.forEach((block, i) => { block.source = sources[i]; });
+}
+
+/** A picture keeps its size and its side of the page, also in a right-to-left text. */
+function node(block, layout) {
+  if (block.kind !== 'photo') return element(block);
+  const holder = document.createElement('div');
+  holder.dir = 'ltr';
+  holder.className = 'photo';
+  const image = document.createElement('img');
+  image.src = block.source;
+  image.alt = '';
+  const room = layout.width - layout.left - layout.right;
+  image.style.width = `${Math.min(block.rect.w, room)}pt`;
+  image.style.marginLeft = `${Math.max(0, Math.min(block.rect.x - layout.left, room - block.rect.w))}pt`;
+  holder.append(image);
+  return holder;
+}
+
 async function showPages(texts, from, to, language) {
   const result = $('result');
   result.replaceChildren();
-  let size = null;
+  await Promise.all([document.fonts.load('12pt Amiri'), document.fonts.load('bold 12pt Amiri')]);
+  const paper = new Map();
   for (let n = from; n <= to; n++) {
     if (!texts.has(n)) continue;
-    const { width, height } = (await book.pdf.getPage(n)).getViewport({ scale: 1 });
-    size ??= { width, height };
+    const page = await book.pdf.getPage(n);
+    const layout = await measure(page);
     const content = readPage(texts.get(n));
     const sheet = document.createElement('article');
     sheet.className = 'sheet page';
     sheet.dir = LANGUAGES[language].rtl ? 'rtl' : 'ltr';
     sheet.lang = language;
-    // A fraction less than the paper, so that rounding never adds a blank sheet
+    const { width, height } = layout;
+    // Each size of paper has its own name: a cover or a plate may be larger than the other pages
+    const name = `p${Math.round(width)}x${Math.round(height)}`;
+    paper.set(name, `@page ${name} { size: ${width}pt ${height}pt; margin: 0; }`);
+    sheet.style.page = name;
     sheet.style.width = `${width}pt`;
+    // A fraction less than the paper, so that rounding never adds a blank sheet
     sheet.style.height = `${height - 1}pt`;
+    sheet.style.padding = `${layout.top}pt ${layout.right}pt ${layout.bottom}pt ${layout.left}pt`;
+
+    // A cover or a full-page picture without text is shown as it is
+    if (layout.scan && !content.body.some(b => b.text) && !content.notes.length) {
+      const [whole] = await cut(page, [{ x: 0, y: 0, w: width, h: height }]);
+      const image = document.createElement('img');
+      image.src = whole;
+      image.className = 'whole';
+      sheet.style.padding = '0';
+      sheet.append(image);
+      result.append(sheet);
+      continue;
+    }
+
+    await placePictures(page, layout, content);
     const header = document.createElement('header');
     header.textContent = content.header;
     const text = document.createElement('div');
     text.className = 'text';
-    text.append(...content.body.map(element));
+    const shown = blocks => blocks.filter(b => b.kind !== 'gone').map(b => node(b, layout));
+    text.append(...shown(content.body));
     if (content.notes.length) {
       const notes = document.createElement('div');
       notes.className = 'notes';
-      notes.append(...content.notes.map(element));
+      notes.append(...shown(content.notes));
       text.append(notes);
     }
     const footer = document.createElement('footer');
     footer.textContent = content.number;
     sheet.append(header, text, footer);
     result.append(sheet);
-    fit(sheet, text);
+    await Promise.all([...sheet.querySelectorAll('img')].map(image => image.decode().catch(() => {})));
+    fit(sheet, text, layout, language);
   }
-  if (size) $('pageSize').textContent = `@page { size: ${size.width}pt ${size.height}pt; margin: 0; }`;
+  $('pageSize').textContent = [...paper.values()].join('\n');
 }
 
-/** The largest letters with which the page holds what the original page holds. */
-function fit(sheet, text) {
-  const scale = sheet.offsetWidth / (595 * 4 / 3);
-  let points = 12 * scale;
-  sheet.style.fontSize = `${points}pt`;
-  const overflows = () => [...text.children].reduce((sum, c) => sum + c.offsetHeight, 0) > text.clientHeight - 8;
-  while (points > 6.5 * scale && overflows()) {
-    points -= 0.4 * scale;
-    sheet.style.fontSize = `${points}pt`;
+/**
+ * Letters like those of the original (Arabic ones a little larger, as printers set them), made
+ * smaller when the page would overflow and larger when a full page would be left half empty.
+ */
+function fit(sheet, text, layout, language) {
+  const usual = layout.size ?? layout.width * 0.02;
+  const start = usual * (LANGUAGES[language].rtl ? 1.15 : 1);
+  const smallest = Math.min(usual * 0.6, 7);
+  const used = () => {
+    const main = [...text.children].filter(c => !c.classList.contains('notes'));
+    const notes = text.querySelector('.notes');
+    return main.reduce((sum, c) => sum + c.offsetHeight + parseFloat(getComputedStyle(c).marginBottom), 0) +
+      (notes ? notes.offsetHeight : 0);
+  };
+  const set = points => { sheet.style.fontSize = `${points}pt`; };
+  let points = start;
+  set(points);
+  while (points > smallest && used() > text.clientHeight) set(points -= 0.3);
+  if (points === start && layout.fill > 0.85) {
+    while (points < start * 1.12 && used() < text.clientHeight * 0.86) set(points += 0.3);
+    while (used() > text.clientHeight) set(points -= 0.3);
   }
   // Even small letters are not enough: the sheet grows and prints on two
-  if (overflows()) {
+  if (used() > text.clientHeight) {
     sheet.style.height = 'auto';
-    sheet.style.minHeight = sheet.style.width;
+    sheet.style.minHeight = `${layout.height - 1}pt`;
   }
 }
 
