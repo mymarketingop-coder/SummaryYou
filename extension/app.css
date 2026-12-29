@@ -1,0 +1,44 @@
+:root { --green: #0f766e; --orange: #f59e0b; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #eef2f1; color: #17201f; font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 560px; margin: 0 auto; padding: 16px; }
+h1 { display: flex; gap: 10px; align-items: center; font-size: 24px; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+section { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+button { width: 100%; border: 0; border-radius: 10px; padding: 13px; font: inherit; font-weight: 600; cursor: pointer; background: var(--green); color: #fff; margin-top: 6px; }
+button.second { background: #dcebe8; color: var(--green); }
+button:disabled { opacity: .45; cursor: default; }
+input[type=password], input[type=number] { font: inherit; padding: 9px; border: 1px solid #b9c9c6; border-radius: 8px; }
+input[type=password] { width: 100%; margin-top: 8px; }
+#drop { display: block; border: 2px dashed var(--green); border-radius: 10px; padding: 18px; text-align: center; cursor: pointer; }
+#drop.over { background: #dcebe8; }
+.range { margin-top: 10px; }
+.range input { width: 90px; }
+.choice { display: flex; gap: 28px; }
+.actions { display: flex; gap: 10px; }
+progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
+.hint { font-size: 13px; color: #5a6b68; }
+
+/* The result: sheets of paper */
+.sheet { background: #fff; margin: 16px auto; box-shadow: 0 1px 8px #0002; font-family: Georgia, "Times New Roman", "Amiri", serif; color: #000; }
+.page { display: flex; flex-direction: column; padding: 8.5% 10%; position: relative; font-size: 12pt; line-height: 1.35; }
+.page > header, .page > footer { position: absolute; left: 0; right: 0; text-align: center; font-size: 9pt; }
+.page > header { top: 3%; }
+.page > footer { bottom: 2.5%; }
+.text { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sheet p, .sheet h3, .sheet h4 { margin: 0 0 .5em; text-align: justify; }
+.sheet h3 { font-size: 1.5em; text-align: start; }
+.sheet h4 { font-size: 1.2em; text-align: start; }
+.sheet p.item { text-align: start; }
+.sheet hr { border: 0; border-top: .8pt solid #000; width: 100%; margin: .5em 0; }
+.notes { margin-top: auto; font-size: .8em; }
+.notes::before { content: ""; display: block; width: 33%; border-top: .8pt solid #000; margin-bottom: .6em; }
+.flow { max-width: 595pt; padding: 48pt; font-size: 12pt; line-height: 1.6; }
+
+@media print {
+  body { background: #fff; }
+  main { display: none; }
+  .sheet { margin: 0; box-shadow: none; }
+  .page { break-after: page; }
+  .page:last-child { break-after: auto; }
+}

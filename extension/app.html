@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Summary You - livres PDF</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main id="panel">
+    <h1><img src="icons/48.png" alt=""> Summary You</h1>
+
+    <section>
+      <h2>1. Votre clé Google</h2>
+      <button id="getKey" class="second">Obtenir ma clé Google gratuite</button>
+      <input id="key" type="password" placeholder="Collez la clé ici" autocomplete="off">
+    </section>
+
+    <section>
+      <h2>2. Votre livre</h2>
+      <label id="drop">
+        <input id="file" type="file" accept="application/pdf" hidden>
+        <span id="fileName">Choisir un PDF (ou le glisser ici)</span>
+      </label>
+      <div class="range" id="range" hidden>
+        Pages de <input id="from" type="number" min="1"> à <input id="to" type="number" min="1">
+      </div>
+    </section>
+
+    <section>
+      <h2>3. En quelle langue ?</h2>
+      <div class="choice">
+        <label><input type="radio" name="language" value="ar" checked> العربية الفصحى</label>
+        <label><input type="radio" name="language" value="fr"> Français</label>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button id="translate">Traduire</button>
+      <button id="summarize">Résumer</button>
+    </div>
+
+    <progress id="progress" max="1" value="0" hidden></progress>
+    <p id="status" role="status"></p>
+    <button id="stop" class="second" hidden>Arrêter</button>
+    <button id="print" hidden>Enregistrer en PDF</button>
+    <p id="printHint" class="hint" hidden>Dans la fenêtre qui s'ouvre, choisissez « Enregistrer au format PDF ».</p>
+    <p class="hint">Gardez cet onglet ouvert pendant le travail. Les pages sont envoyées à Google. Le quota gratuit est limité : relancez avec le même fichier pour continuer.</p>
+  </main>
+  <div id="result"></div>
+  <style id="pageSize"></style>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
