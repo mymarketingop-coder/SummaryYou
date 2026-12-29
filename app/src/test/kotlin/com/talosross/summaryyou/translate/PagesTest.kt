@@ -12,6 +12,13 @@ class PagesTest {
     }
 
     @Test
+    fun `a picture keeps its place among the paragraphs`() {
+        val page = readPage("Before\n@@PHOTO 500 140 660 500\nAfter")
+        assertEquals(listOf(BlockKind.TEXT, BlockKind.PHOTO, BlockKind.TEXT), page.body.map { it.kind })
+        assertEquals(listOf(500, 140, 660, 500), page.body[1].box)
+    }
+
+    @Test
     fun `notes are kept apart from the text`() {
         val page = readPage("@@NUMBER 12\n@@HEADER Chapter 2\n# Title\nText (1)\n@@NOTES\n(1) A note")
         assertEquals("12", page.printedNumber)

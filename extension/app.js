@@ -216,7 +216,7 @@ async function placePictures(page, layout, content) {
   placed.forEach((block, i) => { block.source = sources[i]; });
 }
 
-/** A picture keeps its size and its side of the page, also in a right-to-left text. */
+/** A picture keeps its size and stands in the middle of the text. */
 function node(block, layout) {
   if (block.kind !== 'photo') return element(block);
   const holder = document.createElement('div');
@@ -227,7 +227,6 @@ function node(block, layout) {
   image.alt = '';
   const room = layout.width - layout.left - layout.right;
   image.style.width = `${Math.min(block.rect.w, room)}pt`;
-  image.style.marginLeft = `${Math.max(0, Math.min(block.rect.x - layout.left, room - block.rect.w))}pt`;
   holder.append(image);
   return holder;
 }

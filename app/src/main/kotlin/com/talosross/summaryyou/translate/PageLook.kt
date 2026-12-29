@@ -1,0 +1,76 @@
+package com.talosross.summaryyou.translate
+
+/** A part of a page, each side as a share of the page's width or height. */
+internal data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+/**
+ * What the original page looks like: its margins, the height of its lines of writing (share of the
+ * page height, or null), how far down its text goes, and its pictures.
+ */
+internal data class PageLook(
+    val left: Float,
+    val right: Float,
+    val top: Float,
+    val bottom: Float,
+    val line: Float?,
+    val fill: Float,
+    val pictures: List<Area>
+)
+
+/** Reads the look of a page from the dots that are not paper: ink[y * width + x]. */
+internal fun lookOf(width: Int, height: Int, ink: BooleanArray): PageLook {
+    // Unbroken bands of rows that hold something
+    val bands = mutableListOf<IntRange>()
+    var start = -1
+    for (y in 0..height) {
+        val used = y < height && (0 until width).any { ink[y * width + it] }
+        if (used && start < 0) start = y
+        if (!used && start >= 0) {
+            bands.add(start until y)
+            start = -1
+        }
+    }
+    val heights = bands.map { it.count() }.filter { it in 3..height / 20 }.sorted()
+    val line = if (heights.size >= 5) heights[heights.size / 2] else null
+
+    fun columns(rows: IntRange): IntRange? {
+        var first = width
+        var last = -1
+        for (y in rows) for (x in 0 until width) if (ink[y * width + x]) {
+            first = minOf(first, x)
+            last = maxOf(last, x)
+        }
+        return if (last < 0) null else first..last
+    }
+
+    // A picture is much taller than a line of writing, and mostly covered: a table is not
+    val pictures = mutableListOf<IntRange>()
+    val areas = mutableListOf<Area>()
+    for (band in bands) {
+        if (band.count() < maxOf((line ?: 0) * 4, height / 14)) continue
+        val across = columns(band) ?: continue
+        if (across.count() < width / 8) continue
+        var covered = 0
+        for (y in band) for (x in across) if (ink[y * width + x]) covered++
+        if (covered < 0.4f * band.count() * across.count()) continue
+        pictures.add(band)
+        areas.add(
+            Area(
+                across.first.toFloat() / width, band.first.toFloat() / height,
+                (across.last + 1f) / width, (band.last + 1f) / height
+            )
+        )
+    }
+
+    // The running header and the page number, at the very edges, do not set the margins
+    val text = bands.filter {
+        it !in pictures && it.first > height * 0.07f && it.last < height * 0.93f
+    }
+    val spans = text.mapNotNull { columns(it) }
+    if (spans.size < 5) return PageLook(0.1f, 0.1f, 0.085f, 0.085f, line?.let { it.toFloat() / height }, 0f, areas)
+    val left = (spans.minOf { it.first }.toFloat() / width).coerceIn(0.05f, 0.2f)
+    val right = (1f - (spans.maxOf { it.last } + 1f) / width).coerceIn(0.05f, 0.2f)
+    val top = (text.first().first.toFloat() / height).coerceIn(0.06f, 0.3f)
+    val fill = ((text.last().last.toFloat() / height - top) / (1f - 2 * 0.085f)).coerceIn(0f, 1f)
+    return PageLook(left, right, top, 0.085f, line?.let { it.toFloat() / height }, fill, areas)
+}

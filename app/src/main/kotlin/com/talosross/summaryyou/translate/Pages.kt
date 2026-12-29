@@ -1,8 +1,9 @@
 package com.talosross.summaryyou.translate
 
-internal enum class BlockKind { TITLE, SECTION, ITEM, TEXT, RULE }
+internal enum class BlockKind { TITLE, SECTION, ITEM, TEXT, RULE, PHOTO }
 
-internal data class Block(val kind: BlockKind, val text: String)
+/** [box] of a picture: top, left, bottom, right in thousandths of the page. */
+internal data class Block(val kind: BlockKind, val text: String, val box: List<Int> = emptyList())
 
 /** What one page of the original holds, once translated. */
 internal data class PageText(
@@ -37,6 +38,9 @@ internal fun readPage(section: String): PageText {
             line.startsWith("@@NUMBER") -> number = line.removePrefix("@@NUMBER").trim()
             line.startsWith("@@HEADER") -> header = line.removePrefix("@@HEADER").trim()
             line.startsWith("@@NOTES") -> inNotes = true
+            line.startsWith("@@PHOTO") -> (if (inNotes) notes else body).add(
+                Block(BlockKind.PHOTO, "", Regex("""\d+""").findAll(line).map { it.value.toInt() }.toList())
+            )
             line.startsWith("@@RULE") -> (if (inNotes) notes else body).add(Block(BlockKind.RULE, ""))
             // The dashes under the head of a table
             line.startsWith("|") && line.all { it in "|-: " } -> Unit

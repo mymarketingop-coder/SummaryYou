@@ -27,7 +27,7 @@ progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
 .sheet[lang=ar] { font-family: Amiri, "Traditional Arabic", serif; line-height: 1.6; }
 .sheet[lang=ar] p, .sheet[lang=ar] h3, .sheet[lang=ar] h4 { margin-bottom: .3em; }
 .photo { margin: 0 0 .5em; flex: none; }
-.photo img { display: block; max-width: 100%; height: auto; }
+.photo img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .page > img.whole { width: 100%; height: 100%; object-fit: contain; }
 .page > header, .page > footer { position: absolute; left: 0; right: 0; text-align: center; font-size: 9pt; }
 .page > header { top: 3%; }

@@ -93,16 +93,14 @@ object PdfTranslator {
         val input = File(app.cacheDir, "translate_input.pdf")
         app.contentResolver.openInputStream(uri)?.use { from -> input.outputStream().use { from.copyTo(it) } }
             ?: throw IOException(app.getString(R.string.translate_unreadable))
-        val sizes = mutableListOf<Pair<Int, Int>>()
         val parts = android.os.ParcelFileDescriptor.open(input, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
             .use { file ->
                 PdfRenderer(file).use { pdf ->
-                    for (i in 0 until pdf.pageCount) pdf.openPage(i).use { sizes.add(it.width to it.height) }
                     translateAll(app, pdf, name, input.length(), language, gemini)
                 }
             }
         _state.value = TranslationState(true, app.getString(R.string.translate_writing), 0.98f)
-        val result = BookWriter.write(app, "$name (${language.code})", parts, sizes, language.rightToLeft)
+        val result = BookWriter.write(app, "$name (${language.code})", parts, input, language.rightToLeft)
         _state.value = TranslationState(
             message = app.getString(R.string.translate_done), progress = 1f, result = result
         )
@@ -117,7 +115,7 @@ object PdfTranslator {
         gemini: Gemini
     ): List<String> = coroutineScope {
         val pages = pdf.pageCount
-        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_pages")
+        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_photos")
         done.mkdirs()
         val starts = (0 until pages step PAGES_PER_REQUEST).toList()
         fun part(first: Int) = File(done, "$first.txt")
@@ -188,6 +186,9 @@ object PdfTranslator {
             "running header. Then the main text: '# ' for chapter titles, '## ' for section titles, '- ' for " +
             "list items, one '| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where " +
             "a horizontal line separates parts of the text. " +
+            "Where a photograph, drawing, map or chart stands, put a line '@@PHOTO ymin xmin ymax xmax' with " +
+            "its box in thousandths of the page, in its place among the paragraphs, and translate the rest of " +
+            "that page as usual. " +
             "If the page has footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, " +
             "with the same reference marks. Return only this."
         val answer = gemini.ask(prompt, images)
