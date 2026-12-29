@@ -48,7 +48,7 @@ internal fun DocumentActions(
     var needsKey by rememberSaveable { mutableStateOf(false) }
 
     fun translate(uri: Uri) {
-        PdfTranslator.start(context, uri, chosen, settings.apiKey.orEmpty(), settings.model)
+        PdfTranslator.start(context, uri, chosen, settings.apiKey.orEmpty())
         TranslateService.start(context)
     }
 

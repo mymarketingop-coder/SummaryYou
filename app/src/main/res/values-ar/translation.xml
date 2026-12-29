@@ -5,7 +5,7 @@
     <string name="translate_to_arabic">ترجمة ملف PDF كاملًا إلى العربية الفصحى</string>
     <string name="translate_need_gemini">اختر Gemini أولًا وأدخل مفتاحك في الإعدادات.</string>
     <string name="translate_preparing">جارٍ التحضير…</string>
-    <string name="translate_progress">ترجمة الصفحات %1$d إلى %2$d من %3$d</string>
+    <string name="translate_progress">تُرجمت %1$d صفحة من %2$d</string>
     <string name="translate_writing">جارٍ إنشاء ملف PDF الجديد…</string>
     <string name="translate_done">حُفظت الترجمة في التنزيلات/SummaryYou</string>
     <string name="translate_cancelled">أُوقفت الترجمة</string>

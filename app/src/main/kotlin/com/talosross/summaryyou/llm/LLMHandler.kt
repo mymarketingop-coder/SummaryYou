@@ -183,12 +183,15 @@ class LLMHandler(
         useContentLanguage: Boolean,
         appLanguage: Locale,
     ): AIAgentConfig {
-        val llmModel = modelName?.takeIf { it.isNotBlank() }?.let { name ->
+        // Gemini 1 and 2 are no longer served to new keys: a saved choice of them is ignored
+        val retired = provider == AIProvider.GEMINI && modelName != null &&
+            (modelName.startsWith("gemini-1") || modelName.startsWith("gemini-2"))
+        val llmModel = modelName?.takeIf { it.isNotBlank() && !retired }?.let { name ->
             provider.models.find { it.id == name } ?: CustomLLModel(provider, name).toLLModel()
         } ?: when (provider) {
             AIProvider.INTEGRATED -> GoogleModels.Gemini2_5Flash // not used directly, proxy handles model
             AIProvider.OPENAI -> OpenAIModels.Chat.GPT4oMini
-            AIProvider.GEMINI -> CustomLLModel(provider, "gemini-3.6-flash").toLLModel()
+            AIProvider.GEMINI -> CustomLLModel(provider, "gemini-3.8-flash").toLLModel()
             AIProvider.CLAUDE -> AnthropicModels.Sonnet_3_5
             AIProvider.DEEPSEEK -> DeepSeekModels.DeepSeekChat
             AIProvider.MISTRAL -> MistralAIModels.Chat.MistralMedium31

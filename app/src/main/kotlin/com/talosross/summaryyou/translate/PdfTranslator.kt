@@ -15,6 +15,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -43,6 +50,7 @@ data class TranslationState(
 )
 
 private const val PAGES_PER_REQUEST = 4
+private const val PARALLEL = 3
 private const val TAG = "PdfTranslator"
 
 /**
@@ -56,13 +64,13 @@ object PdfTranslator {
     private val _state = MutableStateFlow(TranslationState())
     val state = _state.asStateFlow()
 
-    fun start(context: Context, uri: Uri, language: TargetLanguage, apiKey: String, model: String?) {
+    fun start(context: Context, uri: Uri, language: TargetLanguage, apiKey: String) {
         if (job?.isCompleted == false) return
         val app = context.applicationContext
         _state.value = TranslationState(true, app.getString(R.string.translate_preparing))
         job = scope.launch {
             try {
-                run(app, uri, language, Gemini(apiKey, model))
+                run(app, uri, language, Gemini(apiKey))
             } catch (e: CancellationException) {
                 _state.value = TranslationState(message = app.getString(R.string.translate_cancelled))
                 throw e
@@ -85,29 +93,8 @@ object PdfTranslator {
         val input = File(app.cacheDir, "translate_input.pdf")
         app.contentResolver.openInputStream(uri)?.use { from -> input.outputStream().use { from.copyTo(it) } }
             ?: throw IOException(app.getString(R.string.translate_unreadable))
-        val parts = mutableListOf<String>()
-        android.os.ParcelFileDescriptor.open(input, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { file ->
-            PdfRenderer(file).use { pdf ->
-                val pages = pdf.pageCount
-                val done = File(app.filesDir, "translations/${name.hashCode()}_${input.length()}_${language.code}")
-                done.mkdirs()
-                for (first in 0 until pages step PAGES_PER_REQUEST) {
-                    currentCoroutineContext().ensureActive()
-                    val last = minOf(first + PAGES_PER_REQUEST, pages)
-                    _state.value = TranslationState(
-                        true, app.getString(R.string.translate_progress, first + 1, last, pages),
-                        first.toFloat() / pages
-                    )
-                    val part = File(done, "$first.txt")
-                    if (!part.exists()) {
-                        val images = (first until last).map { render(pdf, it) }
-                        val text = translate(app, gemini, images, first, language, parts.lastOrNull().orEmpty())
-                        part.writeText(text)
-                    }
-                    parts.add(part.readText())
-                }
-            }
-        }
+        val parts = android.os.ParcelFileDescriptor.open(input, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            .use { file -> PdfRenderer(file).use { translateAll(app, it, name, input.length(), language, gemini) } }
         _state.value = TranslationState(true, app.getString(R.string.translate_writing), 0.98f)
         val result = BookWriter.write(app, "$name (${language.code})", parts, language.rightToLeft)
         _state.value = TranslationState(
@@ -115,13 +102,62 @@ object PdfTranslator {
         )
     }
 
+    private suspend fun translateAll(
+        app: Context,
+        pdf: PdfRenderer,
+        name: String,
+        size: Long,
+        language: TargetLanguage,
+        gemini: Gemini
+    ): List<String> = coroutineScope {
+        val pages = pdf.pageCount
+        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}")
+        done.mkdirs()
+        val starts = (0 until pages step PAGES_PER_REQUEST).toList()
+        fun part(first: Int) = File(done, "$first.txt")
+        fun count() = starts.sumOf { if (part(it).exists()) minOf(PAGES_PER_REQUEST, pages - it) else 0 }
+        fun report() {
+            val ready = count()
+            _state.value = TranslationState(
+                true, app.getString(R.string.translate_progress, ready, pages), 0.95f * ready / pages
+            )
+        }
+        report()
+        val turns = Semaphore(PARALLEL)
+        // Only one page can be drawn at a time
+        val drawing = Mutex()
+        var failure: Exception? = null
+        starts.filter { !part(it).exists() }.map { first ->
+            async {
+                turns.withPermit {
+                    if (failure != null) return@withPermit
+                    try {
+                        val images = drawing.withLock {
+                            (first until minOf(first + PAGES_PER_REQUEST, pages)).map { render(pdf, it) }
+                        }
+                        val text = translate(app, gemini, images, first, language)
+                        part(first).writeText(text)
+                        report()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The groups already on their way are still finished and kept
+                        failure = e
+                    }
+                }
+            }
+        }.awaitAll()
+        failure?.let { throw it }
+        starts.map { part(it).readText() }
+    }
+
     private fun render(pdf: PdfRenderer, number: Int): String = pdf.openPage(number).use { page ->
-        val scale = minOf(1400f / page.width, 2000f / page.height)
+        val scale = minOf(1100f / page.width, 1600f / page.height)
         val image = createBitmap((page.width * scale).toInt(), (page.height * scale).toInt())
         image.eraseColor(Color.WHITE)
         page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         val jpeg = ByteArrayOutputStream()
-        image.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
+        image.compress(Bitmap.CompressFormat.JPEG, 70, jpeg)
         image.recycle()
         Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
     }
@@ -132,8 +168,7 @@ object PdfTranslator {
         gemini: Gemini,
         images: List<String>,
         firstPage: Int,
-        language: TargetLanguage,
-        before: String
+        language: TargetLanguage
     ): String {
         val prompt = "These are consecutive pages of one document. Translate ALL their text into " +
             "${language.promptName}. Translate completely: never summarize, skip or add anything. " +
@@ -143,15 +178,13 @@ object PdfTranslator {
             "Format: '# ' for chapter titles, '## ' for section titles, '- ' for list items, " +
             "one '| cell | cell |' line per table row, and an empty line between paragraphs. " +
             "Return only the translation. " +
-            "If the first paragraph continues a sentence of the previous pages, start your answer with [CONT]." +
-            if (before.isBlank()) "" else
-                "\n\nThe previous pages ended with (do not repeat it):\n${before.takeLast(400)}"
+            "If the first page begins in the middle of a sentence, start your answer with [CONT]."
         val answer = gemini.ask(prompt, images)
         if (answer.complete) return answer.text
         if (images.size > 1) {
             val half = images.size / 2
-            val start = translate(app, gemini, images.take(half), firstPage, language, before)
-            val end = translate(app, gemini, images.drop(half), firstPage + half, language, start)
+            val start = translate(app, gemini, images.take(half), firstPage, language)
+            val end = translate(app, gemini, images.drop(half), firstPage + half, language)
             return start + "\n\n" + end
         }
         return answer.text + "\n\n" + app.getString(R.string.translate_page_missing, firstPage + 1)
@@ -159,12 +192,13 @@ object PdfTranslator {
 
     private data class Answer(val text: String, val complete: Boolean)
 
-    private class Gemini(private val key: String, chosen: String?) {
-        private var models = (listOfNotNull(chosen?.takeIf { it.startsWith("gemini") }) + listOf(
-            "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"
-        )).distinct()
+    private class Gemini(private val key: String) {
+        @Volatile
+        private var models = listOf(
+            "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"
+        )
 
-        /** Tries each model in turn, then waits a minute once, for the limit per minute. */
+        /** Tries each model in turn; waits a minute between rounds, for the limit per minute. */
         suspend fun ask(prompt: String, images: List<String>): Answer {
             val parts = JSONArray().put(JSONObject().put("text", prompt))
             images.forEach {
@@ -174,24 +208,36 @@ object PdfTranslator {
                     )
                 )
             }
-            val body = JSONObject()
-                .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
-                .toString().toByteArray()
+            val request = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+            val plain = request.toString().toByteArray()
+            // Translating needs little reflection, and with little the answer comes much sooner
+            val quick = request.put(
+                "generationConfig",
+                JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+            ).toString().toByteArray()
             val reasons = mutableListOf<String>()
-            for (round in 0..1) {
+            for (round in 0..2) {
                 for (model in models) {
                     currentCoroutineContext().ensureActive()
-                    val (code, text) = post(model, body)
+                    val (code, text) = try {
+                        val first = post(model, quick)
+                        if (first.first == 400) post(model, plain) else first
+                    } catch (e: UnknownHostException) {
+                        throw e
+                    } catch (e: IOException) {
+                        0 to ""
+                    }
                     if (code == 200) {
                         // The model that works is asked first from now on
                         models = listOf(model) + (models - model)
                         return read(text)
                     }
                     val message = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
-                        .getOrDefault("")
+                        .getOrDefault(if (code == 0) "timeout" else "")
                     reasons.add("$code ${message.take(80)}")
+                    if (code == 401 || code == 403) throw IOException(reasons.last())
                 }
-                if (round == 0) delay(65_000)
+                if (round < 2) delay(if (round == 0) 20_000L else 65_000L)
             }
             throw IOException(reasons.takeLast(models.size).joinToString(" | "))
         }
@@ -203,7 +249,7 @@ object PdfTranslator {
             return try {
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 30_000
-                connection.readTimeout = 300_000
+                connection.readTimeout = 150_000
                 connection.doOutput = true
                 connection.setRequestProperty("x-goog-api-key", key)
                 connection.setRequestProperty("Content-Type", "application/json")
