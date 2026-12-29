@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="summarize_arabic">Résumer en العربية الفصحى</string>
+    <string name="translate_to_french">Traduire tout le PDF en français</string>
+    <string name="translate_to_arabic">Traduire tout le PDF en العربية الفصحى</string>
+    <string name="translate_need_gemini">Choisissez d’abord Gemini et saisissez votre clé dans les réglages.</string>
+    <string name="translate_preparing">Préparation…</string>
+    <string name="translate_progress">Traduction des pages %1$d à %2$d sur %3$d</string>
+    <string name="translate_writing">Mise en page du nouveau PDF…</string>
+    <string name="translate_done">Traduction enregistrée dans Téléchargements/SummaryYou</string>
+    <string name="translate_cancelled">Traduction arrêtée</string>
+    <string name="translate_failed">Arrêt : %1$s. Appuyez de nouveau pour continuer.</string>
+    <string name="translate_no_network">pas de connexion Internet</string>
+    <string name="translate_unreadable">Impossible de lire ce fichier</string>
+    <string name="translate_page_missing">[La page %1$d n’a pas pu être traduite entièrement]</string>
+    <string name="translate_cancel">Arrêter</string>
+    <string name="translate_open">Ouvrir le PDF traduit</string>
+    <string name="translate_channel">Traduction de PDF</string>
+    <string name="translate_done_channel">Traduction terminée</string>
+</resources>

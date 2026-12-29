@@ -188,7 +188,7 @@ class LLMHandler(
         } ?: when (provider) {
             AIProvider.INTEGRATED -> GoogleModels.Gemini2_5Flash // not used directly, proxy handles model
             AIProvider.OPENAI -> OpenAIModels.Chat.GPT4oMini
-            AIProvider.GEMINI -> GoogleModels.Gemini2_5Flash
+            AIProvider.GEMINI -> CustomLLModel(provider, "gemini-3.6-flash").toLLModel()
             AIProvider.CLAUDE -> AnthropicModels.Sonnet_3_5
             AIProvider.DEEPSEEK -> DeepSeekModels.DeepSeekChat
             AIProvider.MISTRAL -> MistralAIModels.Chat.MistralMedium31

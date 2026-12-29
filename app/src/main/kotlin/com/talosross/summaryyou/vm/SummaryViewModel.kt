@@ -63,7 +63,8 @@ class SummaryViewModel @Inject constructor(
     private val isFileUri =
         { input: String -> input.startsWith("content://") || input.startsWith("file://") }
 
-    fun summarize(text: String, settings: SettingsUiState) {
+    /** [language] forces the language of the summary. */
+    fun summarize(text: String, settings: SettingsUiState, language: java.util.Locale? = null) {
         summarizationJob?.cancel()
         summarizationJob = viewModelScope.launch {
             val source = if (isFileUri(text)) {
@@ -86,11 +87,19 @@ class SummaryViewModel @Inject constructor(
                 }
             }
 
-            summarizeInternal(source, settings)
+            summarizeInternal(
+                source,
+                if (language == null) settings else settings.copy(useOriginalLanguage = false),
+                language
+            )
         }
     }
 
-    private suspend fun summarizeInternal(source: SummarySource, settings: SettingsUiState) {
+    private suspend fun summarizeInternal(
+        source: SummarySource,
+        settings: SettingsUiState,
+        language: java.util.Locale?,
+    ) {
         _summarizationState.value = SummarizationState(isLoading = true)
         try {
             if (source is SummarySource.None) {
@@ -110,7 +119,7 @@ class SummaryViewModel @Inject constructor(
                 throw SummaryException.NoKeyException()
             }
 
-            val appLanguage = application.resources.configuration.locales[0]
+            val appLanguage = language ?: application.resources.configuration.locales[0]
 
             val summaryOutput = if (useProxy) {
                 summarizeViaProxy(source, settings, appLanguage)

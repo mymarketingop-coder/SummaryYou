@@ -1,0 +1,28 @@
+name: APK
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        run: chmod +x gradlew && ./gradlew assembleFossDebug --stacktrace
+        env:
+          GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/foss/debug/*.apk SummaryYou-AR.apk
+          gh release create "build-${{ github.run_number }}" SummaryYou-AR.apk \
+            --title "Build ${{ github.run_number }}" --notes "Modified version of SummaryYou (GPL-3.0): Arabic summary and whole-PDF translation."

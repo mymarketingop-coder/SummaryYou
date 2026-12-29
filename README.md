@@ -1,3 +1,5 @@
+> **Modified version** (December 2026): adds an Arabic summary button and the translation of a whole PDF into French or Arabic. Original by talosross, licensed under GPL-3.0.
+
 <div align="center">
   <img src=".github/logo.png" width="160" height="160" align="center">
   

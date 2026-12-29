@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="summarize_arabic">تلخيص بالعربية الفصحى</string>
+    <string name="translate_to_french">ترجمة ملف PDF كاملًا إلى الفرنسية</string>
+    <string name="translate_to_arabic">ترجمة ملف PDF كاملًا إلى العربية الفصحى</string>
+    <string name="translate_need_gemini">اختر Gemini أولًا وأدخل مفتاحك في الإعدادات.</string>
+    <string name="translate_preparing">جارٍ التحضير…</string>
+    <string name="translate_progress">ترجمة الصفحات %1$d إلى %2$d من %3$d</string>
+    <string name="translate_writing">جارٍ إنشاء ملف PDF الجديد…</string>
+    <string name="translate_done">حُفظت الترجمة في التنزيلات/SummaryYou</string>
+    <string name="translate_cancelled">أُوقفت الترجمة</string>
+    <string name="translate_failed">توقفت: %1$s. اضغط مجددًا للمتابعة.</string>
+    <string name="translate_no_network">لا يوجد اتصال بالإنترنت</string>
+    <string name="translate_unreadable">تعذرت قراءة هذا الملف</string>
+    <string name="translate_page_missing">[تعذرت ترجمة الصفحة %1$d كاملة]</string>
+    <string name="translate_cancel">إيقاف</string>
+    <string name="translate_open">فتح الملف المترجم</string>
+    <string name="translate_channel">ترجمة PDF</string>
+    <string name="translate_done_channel">انتهت الترجمة</string>
+</resources>

@@ -115,7 +115,10 @@ import com.talosross.summaryyou.llm.SummaryLength
 import com.talosross.summaryyou.llm.tools.getFileName
 import com.talosross.summaryyou.model.SummaryException
 import com.talosross.summaryyou.ui.Nav
+import com.talosross.summaryyou.ui.component.DocumentActions
 import com.talosross.summaryyou.ui.component.SummaryCard
+import androidx.core.net.toUri
+import java.util.Locale
 import com.talosross.summaryyou.vm.AppViewModel
 import com.talosross.summaryyou.vm.SummaryViewModel
 
@@ -389,6 +392,18 @@ fun HomeScreen(
                             onPaste = { pasteFromClipboard() },
                             developerMode = settings.developerMode
                         )
+
+                    DocumentActions(
+                        settings = settings,
+                        pdf = urlOrText.takeIf {
+                            it.startsWith("content://") && documentFilename?.endsWith(".pdf", true) == true
+                        }?.toUri(),
+                        canSummarize = !isLoading && urlOrText.isNotBlank(),
+                        onSummarizeArabic = {
+                            focusManager.clearFocus()
+                            summaryViewModel.summarize(urlOrText, settings, Locale("ar"))
+                        },
+                    )
 
                     if (showLength) {
                         LengthSelector(
