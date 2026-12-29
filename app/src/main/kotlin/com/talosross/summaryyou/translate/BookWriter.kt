@@ -208,8 +208,8 @@ object BookWriter {
             val start = usual * if (rightToLeft) 1.15f else 1f
             var size = start
             var shrink = 1f
-            var body: List<Item>
-            var notes: List<Item>
+            var body: List<Item> = emptyList()
+            var notes: List<Item> = emptyList()
             fun needed(): Float {
                 body = content.body.mapNotNull { item(it, size, shrink) }
                 notes = content.notes.mapNotNull { item(it, size * 0.8f, shrink) }
