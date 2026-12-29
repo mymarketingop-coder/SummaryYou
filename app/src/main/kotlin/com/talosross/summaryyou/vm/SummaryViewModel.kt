@@ -32,6 +32,8 @@ import com.talosross.summaryyou.model.SummaryType
 import com.talosross.summaryyou.model.VideoSubtype
 import com.talosross.summaryyou.util.extractHttpUrl
 import com.talosross.summaryyou.llm.shouldUseProxyForSummary
+import com.talosross.summaryyou.llm.geminiFallbacks
+import com.talosross.summaryyou.llm.withModelFallback
 import javax.inject.Inject
 
 @HiltViewModel
@@ -154,18 +156,26 @@ class SummaryViewModel @Inject constructor(
         apiKey: String,
         appLanguage: java.util.Locale,
     ): SummaryOutput {
-        val agent = llmHandler.getSummarizationAgent(
-            provider = settings.aiProvider,
-            apiKey = apiKey,
-            baseUrl = settings.baseUrl,
-            model = settings.model,
-            summaryLength = settings.summaryLength,
-            useContentLanguage = settings.useOriginalLanguage,
-            appLanguage = appLanguage
-        )
+        val models = if (settings.aiProvider == AIProvider.GEMINI) {
+            (listOf(settings.model) + geminiFallbacks).distinct()
+        } else {
+            listOf(settings.model)
+        }
 
-        return withContext(Dispatchers.IO) {
-            agent.run(source)
+        return withModelFallback(models) { model ->
+            val agent = llmHandler.getSummarizationAgent(
+                provider = settings.aiProvider,
+                apiKey = apiKey,
+                baseUrl = settings.baseUrl,
+                model = model,
+                summaryLength = settings.summaryLength,
+                useContentLanguage = settings.useOriginalLanguage,
+                appLanguage = appLanguage
+            )
+
+            withContext(Dispatchers.IO) {
+                agent.run(source)
+            }
         }
     }
 
