@@ -93,10 +93,16 @@ object PdfTranslator {
         val input = File(app.cacheDir, "translate_input.pdf")
         app.contentResolver.openInputStream(uri)?.use { from -> input.outputStream().use { from.copyTo(it) } }
             ?: throw IOException(app.getString(R.string.translate_unreadable))
+        val sizes = mutableListOf<Pair<Int, Int>>()
         val parts = android.os.ParcelFileDescriptor.open(input, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
-            .use { file -> PdfRenderer(file).use { translateAll(app, it, name, input.length(), language, gemini) } }
+            .use { file ->
+                PdfRenderer(file).use { pdf ->
+                    for (i in 0 until pdf.pageCount) pdf.openPage(i).use { sizes.add(it.width to it.height) }
+                    translateAll(app, pdf, name, input.length(), language, gemini)
+                }
+            }
         _state.value = TranslationState(true, app.getString(R.string.translate_writing), 0.98f)
-        val result = BookWriter.write(app, "$name (${language.code})", parts, language.rightToLeft)
+        val result = BookWriter.write(app, "$name (${language.code})", parts, sizes, language.rightToLeft)
         _state.value = TranslationState(
             message = app.getString(R.string.translate_done), progress = 1f, result = result
         )
@@ -111,7 +117,7 @@ object PdfTranslator {
         gemini: Gemini
     ): List<String> = coroutineScope {
         val pages = pdf.pageCount
-        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}")
+        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_pages")
         done.mkdirs()
         val starts = (0 until pages step PAGES_PER_REQUEST).toList()
         fun part(first: Int) = File(done, "$first.txt")
@@ -135,8 +141,10 @@ object PdfTranslator {
                         val images = drawing.withLock {
                             (first until minOf(first + PAGES_PER_REQUEST, pages)).map { render(pdf, it) }
                         }
-                        val text = translate(app, gemini, images, first, language)
-                        part(first).writeText(text)
+                        val translated = translate(app, gemini, images, first, language)
+                        part(first).writeText(
+                            translated.mapIndexed { i, text -> "@@PAGE ${first + i + 1}\n$text" }.joinToString("\n")
+                        )
                         report()
                     } catch (e: CancellationException) {
                         throw e
@@ -148,7 +156,8 @@ object PdfTranslator {
             }
         }.awaitAll()
         failure?.let { throw it }
-        starts.map { part(it).readText() }
+        val all = splitPages(starts.joinToString("\n") { part(it).readText() })
+        (1..pages).map { all[it].orEmpty() }
     }
 
     private fun render(pdf: PdfRenderer, number: Int): String = pdf.openPage(number).use { page ->
@@ -162,32 +171,38 @@ object PdfTranslator {
         Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
     }
 
-    /** Sends fewer pages at a time when the answer is cut off or refused. */
+    /** One text per page. Fewer pages are sent at a time when the answer is cut off or incomplete. */
     private suspend fun translate(
         app: Context,
         gemini: Gemini,
         images: List<String>,
         firstPage: Int,
         language: TargetLanguage
-    ): String {
-        val prompt = "These are consecutive pages of one document. Translate ALL their text into " +
-            "${language.promptName}. Translate completely: never summarize, skip or add anything. " +
-            "Follow the natural reading order (columns, boxes, footnotes after their page). " +
-            "Join lines into full paragraphs and join words cut at line ends. " +
-            "Leave out running headers, footers and page numbers. " +
-            "Format: '# ' for chapter titles, '## ' for section titles, '- ' for list items, " +
-            "one '| cell | cell |' line per table row, and an empty line between paragraphs. " +
-            "Return only the translation. " +
-            "If the first page begins in the middle of a sentence, start your answer with [CONT]."
+    ): List<String> {
+        val prompt = "These are ${images.size} consecutive pages of a book, one picture per page. " +
+            "Translate ALL their text into ${language.promptName}. Translate completely: never summarize, " +
+            "skip or add anything. Keep the pages strictly apart: never move text from one page to another, " +
+            "even when a sentence goes on to the next page. " +
+            "Start every page, even a blank one, with a line '@@PAGE k', k being 1 to ${images.size}. " +
+            "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the " +
+            "running header. Then the main text: '# ' for chapter titles, '## ' for section titles, '- ' for " +
+            "list items, one '| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where " +
+            "a horizontal line separates parts of the text. " +
+            "If the page has footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, " +
+            "with the same reference marks. Return only this."
         val answer = gemini.ask(prompt, images)
-        if (answer.complete) return answer.text
+        var found = splitPages(answer.text)
+        if (images.size == 1 && found.isEmpty()) found = mapOf(1 to answer.text)
+        if (answer.complete && (1..images.size).all { it in found }) {
+            return (1..images.size).map { found.getValue(it) }
+        }
         if (images.size > 1) {
             val half = images.size / 2
-            val start = translate(app, gemini, images.take(half), firstPage, language)
-            val end = translate(app, gemini, images.drop(half), firstPage + half, language)
-            return start + "\n\n" + end
+            return translate(app, gemini, images.take(half), firstPage, language) +
+                translate(app, gemini, images.drop(half), firstPage + half, language)
         }
-        return answer.text + "\n\n" + app.getString(R.string.translate_page_missing, firstPage + 1)
+        val missing = app.getString(R.string.translate_page_missing, firstPage + 1)
+        return listOf(found[1].orEmpty() + "\n" + missing)
     }
 
     private data class Answer(val text: String, val complete: Boolean)
