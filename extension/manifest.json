@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Summary You - livres et vidéos",
-  "version": "1.7",
+  "version": "1.8",
   "description": "Traduire ou résumer un livre PDF, résumer une vidéo, avec votre clé Google.",
   "action": { "default_title": "Ouvrir Summary You", "default_icon": { "16": "icons/16.png", "48": "icons/48.png" } },
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },

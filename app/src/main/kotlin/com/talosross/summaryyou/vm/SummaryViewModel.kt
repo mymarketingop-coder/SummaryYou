@@ -33,6 +33,8 @@ import com.talosross.summaryyou.model.VideoSubtype
 import com.talosross.summaryyou.util.extractHttpUrl
 import com.talosross.summaryyou.llm.shouldUseProxyForSummary
 import com.talosross.summaryyou.llm.geminiFallbacks
+import com.talosross.summaryyou.llm.lengthRule
+import com.talosross.summaryyou.llm.summarizeVideo
 import com.talosross.summaryyou.llm.withModelFallback
 import javax.inject.Inject
 
@@ -65,8 +67,13 @@ class SummaryViewModel @Inject constructor(
     private val isFileUri =
         { input: String -> input.startsWith("content://") || input.startsWith("file://") }
 
-    /** [language] forces the language of the summary. */
-    fun summarize(text: String, settings: SettingsUiState, language: java.util.Locale? = null) {
+    /** [language] forces the language of the summary, [original] keeps that of the content. */
+    fun summarize(
+        text: String,
+        settings: SettingsUiState,
+        language: java.util.Locale? = null,
+        original: Boolean = false
+    ) {
         summarizationJob?.cancel()
         summarizationJob = viewModelScope.launch {
             val source = if (isFileUri(text)) {
@@ -91,7 +98,11 @@ class SummaryViewModel @Inject constructor(
 
             summarizeInternal(
                 source,
-                if (language == null) settings else settings.copy(useOriginalLanguage = false),
+                when {
+                    original -> settings.copy(useOriginalLanguage = true)
+                    language != null -> settings.copy(useOriginalLanguage = false)
+                    else -> settings
+                },
                 language
             )
         }
@@ -123,7 +134,9 @@ class SummaryViewModel @Inject constructor(
 
             val appLanguage = language ?: application.resources.configuration.locales[0]
 
-            val summaryOutput = if (useProxy) {
+            val summaryOutput = if (source is SummarySource.Document && isRecording(source.uri)) {
+                summarizeRecording(source, settings, currentApiKey.orEmpty(), appLanguage)
+            } else if (useProxy) {
                 summarizeViaProxy(source, settings, appLanguage)
             } else {
                 summarizeViaAgent(source, settings, currentApiKey.orEmpty(), appLanguage)
@@ -145,6 +158,42 @@ class SummaryViewModel @Inject constructor(
         } finally {
             _summarizationState.update { it.copy(isLoading = false) }
         }
+    }
+
+    private fun isRecording(uri: String): Boolean {
+        val type = application.contentResolver.getType(uri.toUri()).orEmpty()
+        return type.startsWith("video/") || type.startsWith("audio/")
+    }
+
+    /** A video or a sound file of the phone: only Gemini can watch it. */
+    private suspend fun summarizeRecording(
+        source: SummarySource.Document,
+        settings: SettingsUiState,
+        apiKey: String,
+        appLanguage: java.util.Locale,
+    ): SummaryOutput {
+        if (settings.aiProvider != AIProvider.GEMINI || apiKey.isBlank()) throw SummaryException.NoKeyException()
+        val language = if (settings.useOriginalLanguage) {
+            "the language of the video itself, without translating it"
+        } else {
+            appLanguage.getDisplayLanguage(java.util.Locale.ENGLISH)
+        }
+        val summary = summarizeVideo(
+            application,
+            source.uri.toUri(),
+            apiKey,
+            (listOf(settings.model, "gemini-3.8-flash") + geminiFallbacks).filter { !it.isNullOrBlank() }.distinct(),
+            "Summarize this video faithfully in $language. Use '## ' for headings and '- ' for list items. " +
+                "Return only the summary. " + lengthRule(settings.summaryLength)
+        )
+        return SummaryOutput(
+            title = getFileName(application, source.uri.toUri()),
+            author = "",
+            summary = summary,
+            isYoutubeLink = false,
+            isBiliBiliLink = false,
+            length = settings.summaryLength,
+        )
     }
 
     /**

@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -30,9 +32,10 @@ import com.talosross.summaryyou.translate.TargetLanguage
 import com.talosross.summaryyou.translate.TranslateService
 import com.talosross.summaryyou.translate.viewPdf
 import com.talosross.summaryyou.vm.SettingsUiState
+import java.util.Locale
 
 /**
- * The Arabic summary button and the two buttons that translate a whole PDF.
+ * The summaries in a chosen language, the choice of a video and the two buttons that translate a whole PDF.
  * [pdf] is the PDF already chosen, if any; otherwise a translation button asks for one.
  */
 @Composable
@@ -40,7 +43,8 @@ internal fun DocumentActions(
     settings: SettingsUiState,
     pdf: Uri?,
     canSummarize: Boolean,
-    onSummarizeArabic: () -> Unit,
+    onSummarize: (language: Locale?) -> Unit,
+    onChooseVideo: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -69,8 +73,24 @@ internal fun DocumentActions(
     }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onSummarizeArabic, enabled = canSummarize, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.summarize_arabic))
+        Text(stringResource(R.string.summarize_in))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // No language given: the one of the content
+            listOf(
+                R.string.summarize_original to null,
+                R.string.summarize_arabic to Locale("ar"),
+                R.string.summarize_french to Locale("fr")
+            ).forEach { (label, language) ->
+                Button(
+                    onClick = { onSummarize(language) },
+                    enabled = canSummarize,
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier.weight(1f)
+                ) { Text(stringResource(label), maxLines = 1) }
+            }
+        }
+        OutlinedButton(onClick = onChooseVideo, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.choose_video))
         }
         OutlinedButton(
             onClick = { onTranslate(TargetLanguage.FRENCH) },

@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="summarize_arabic">Summarize in Arabic (العربية الفصحى)</string>
+    <string name="summarize_arabic">العربية</string>
+    <string name="summarize_in">Summarize in:</string>
+    <string name="summarize_original">Original</string>
+    <string name="summarize_french">Français</string>
+    <string name="choose_video">Choose a downloaded video or audio</string>
     <string name="translate_to_french">Translate the whole PDF into French</string>
     <string name="translate_to_arabic">Translate the whole PDF into Arabic (الفصحى)</string>
     <string name="translate_need_gemini">Choose Gemini and enter your key in the settings first.</string>

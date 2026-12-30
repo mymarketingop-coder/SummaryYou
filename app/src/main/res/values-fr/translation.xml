@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="summarize_arabic">Résumer en العربية الفصحى</string>
+    <string name="summarize_arabic">العربية</string>
+    <string name="summarize_in">Résumer en :</string>
+    <string name="summarize_original">Origine</string>
+    <string name="summarize_french">Français</string>
+    <string name="choose_video">Choisir une vidéo ou un audio téléchargé</string>
     <string name="translate_to_french">Traduire tout le PDF en français</string>
     <string name="translate_to_arabic">Traduire tout le PDF en العربية الفصحى</string>
     <string name="translate_need_gemini">Choisissez d’abord Gemini et saisissez votre clé dans les réglages.</string>

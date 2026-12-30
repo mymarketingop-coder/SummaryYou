@@ -7,6 +7,15 @@ enum class SummaryLength {
     SHORT, MEDIUM, LONG
 }
 
+/** What each length means; said last, so that it wins over the downloaded prompt. */
+internal fun lengthRule(length: SummaryLength) = when (length) {
+    SummaryLength.SHORT -> "Keep it short: 150 to 250 words, only the essential."
+    SummaryLength.MEDIUM -> "Write 600 to 900 words, with headings, covering all the main points."
+    SummaryLength.LONG -> "Write a long, detailed and explanatory summary. Follow the order of the content and " +
+        "explain every idea so that someone who has not read or seen it understands it fully, with the reasons, " +
+        "examples, names, dates and figures. Do not compress: at least 2000 words when the content allows it."
+}
+
 @Serializable
 data class PromptConfig(
     val template: String,
@@ -41,6 +50,6 @@ fun createSummarizationPrompt(
         .replace("{{LANGUAGE_INSTRUCTION}}", languageInstruction)
 
     return Prompt.build("summarizer-prompt") {
-        system(promptText)
+        system("$promptText\n\nThis rule about length replaces any other: ${lengthRule(length)}")
     }
 }

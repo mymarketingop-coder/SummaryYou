@@ -262,6 +262,17 @@ fun HomeScreen(
             }
         }
 
+    val videoPickerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+
+            scope.launch {
+                summaryViewModel.clearCurrentSummary()
+                documentFilename = getFileName(context, uri)
+                urlOrText = uri.toString()
+            }
+        }
+
     var cameraImageUri by remember { mutableStateOf<Uri?>(null) }
     val cameraLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
@@ -393,19 +404,7 @@ fun HomeScreen(
                             developerMode = settings.developerMode
                         )
 
-                    DocumentActions(
-                        settings = settings,
-                        onOpenSettings = { onNav(Nav.Settings(highlight = "ai")) },
-                        pdf = urlOrText.takeIf {
-                            it.startsWith("content://") && documentFilename?.endsWith(".pdf", true) == true
-                        }?.toUri(),
-                        canSummarize = !isLoading && urlOrText.isNotBlank(),
-                        onSummarizeArabic = {
-                            focusManager.clearFocus()
-                            summaryViewModel.summarize(urlOrText, settings, Locale("ar"))
-                        },
-                    )
-
+                    // The length is chosen before pressing a summary button
                     if (showLength) {
                         LengthSelector(
                             selectedIndex = summaryLength.ordinal,
@@ -414,6 +413,20 @@ fun HomeScreen(
                             enabled = !isLoading,
                         )
                     }
+
+                    DocumentActions(
+                        settings = settings,
+                        onOpenSettings = { onNav(Nav.Settings(highlight = "ai")) },
+                        pdf = urlOrText.takeIf {
+                            it.startsWith("content://") && documentFilename?.endsWith(".pdf", true) == true
+                        }?.toUri(),
+                        canSummarize = !isLoading && urlOrText.isNotBlank(),
+                        onSummarize = { language ->
+                            focusManager.clearFocus()
+                            summaryViewModel.summarize(urlOrText, settings, language, original = language == null)
+                        },
+                        onChooseVideo = { videoPickerLauncher.launch(arrayOf("video/*", "audio/*")) },
+                    )
 
                     // Loading-Animation
                     if (isLoading) {

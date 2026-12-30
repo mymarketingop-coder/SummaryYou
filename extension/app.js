@@ -463,22 +463,39 @@ function fit(sheet, text, layout, language) {
   while (points > 3 && used() > text.clientHeight) set(points -= 0.3);
 }
 
+// What each length means
+const LENGTHS = {
+  short: 'Keep it short: 150 to 250 words, only the essential.',
+  medium: 'Write 600 to 900 words, with headings, covering all the main points.',
+  long: 'Write a long, detailed and explanatory summary. Follow the order of the content and explain every idea so ' +
+    'that someone who has not read or seen it understands it fully, with the reasons, examples, names, dates and ' +
+    'figures. Do not compress: at least 2000 words when the content allows it.',
+};
+const chosenLength = () => document.querySelector('input[name="length"]:checked').value;
+
 async function summarize(key, from, to, language, signal) {
-  const groups = chunks(from, to, 16);
+  const length = chosenLength();
+  // A long summary is the detailed summaries of small parts one after the other: nothing is squeezed again
+  const long = length === 'long';
+  const groups = chunks(from, to, long ? 8 : 16);
+  const rule = long
+    ? 'Summarize them in detail and explain them: every idea, reason, example, name, date and figure, in order, ' +
+      'so that the reader need not open the book. About a third of the length of the pages.'
+    : groups.length === 1 ? LENGTHS[length] : 'Keep the main ideas, facts, names and arguments, in order.';
   const lang = summaryLanguage(language, 'book');
   const parts = [];
   let done = 0;
   const report = () => progress(done, groups.length + 1, `Lecture du livre : ${done} parties sur ${groups.length}`);
   report();
   await together(groups.map((group, i) => async () => {
-    const id = `${book.name}|${book.size}|${language}|summary|${group[0]}-${group.at(-1)}`;
+    const id = `${book.name}|${book.size}|${language}|summary|${long ? 'long' : groups.length === 1 ? length : 'part'}|${group[0]}-${group.at(-1)}`;
     let text = await load(id);
     if (!text) {
       const images = [];
       for (const number of group) images.push(await picture(number));
       const answer = await ask(key,
-        `These are pages ${group[0]} to ${group.at(-1)} of a book. Summarize them faithfully in ${lang}: the main ` +
-        "ideas, facts, names and arguments, in order. Use '## ' for headings and '- ' for list items. " +
+        `These are pages ${group[0]} to ${group.at(-1)} of a book. Summarize them faithfully in ${lang}. ${rule} ` +
+        "Use '## ' for headings and '- ' for list items. " +
         'Return only the summary.', images, signal, waiting);
       if (!answer.text) throw new Error(`Google n'a pas résumé les pages ${group[0]} à ${group.at(-1)}.`);
       text = answer.text;
@@ -489,12 +506,13 @@ async function summarize(key, from, to, language, signal) {
     report();
   }));
   let summary = parts[0];
-  if (parts.length > 1) {
+  if (long) summary = parts.join('\n');
+  else if (parts.length > 1) {
     progress(groups.length, groups.length + 1, 'Rédaction du résumé complet…');
     const answer = await ask(key,
       `Here are the summaries of the successive parts of one book. Write in ${lang} one well organized summary of ` +
-      "the whole book: first a short overview, then its main points chapter by chapter. Use '## ' for headings " +
-      "and '- ' for list items. Return only the summary.\n\n" + parts.join('\n\n'), [], signal, waiting);
+      `the whole book. ${LENGTHS[length]} Use '## ' for headings and '- ' for list items. Return only the summary.` +
+      '\n\n' + parts.join('\n\n'), [], signal, waiting);
     if (!answer.text) throw new Error('Google n\'a pas rédigé le résumé final.');
     summary = answer.text;
   }
@@ -532,8 +550,8 @@ async function summarizeVideo(key, language, signal) {
     }
     progress(2, 3, 'Google regarde la vidéo… Cela peut prendre quelques minutes.');
     const answer = await ask(key,
-      `Summarize this video faithfully in ${summaryLanguage(language, 'video')}: first a short overview, then the ` +
-      "main points in order, with names, figures and conclusions. Use '## ' for headings and '- ' for list items. " +
+      `Summarize this video faithfully in ${summaryLanguage(language, 'video')}. ${LENGTHS[chosenLength()]} ` +
+      "Include names, figures and conclusions. Use '## ' for headings and '- ' for list items. " +
       'Return only the summary.', [], signal, waiting, 0, part);
     if (!answer.text) throw new Error('Google n\'a pas résumé cette vidéo.');
     title = chosen ? chosen.name.replace(/\.\w+$/, '') : 'resume video';

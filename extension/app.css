@@ -17,7 +17,7 @@ input[type=password], input[type=url] { width: 100%; margin-top: 8px; }
 #drop.over { background: #dcebe8; }
 .range { margin-top: 10px; }
 .range input { width: 90px; }
-.choice { display: flex; gap: 28px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .actions { display: flex; gap: 8px; }
 progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
 .hint { font-size: 13px; color: #5a6b68; }
