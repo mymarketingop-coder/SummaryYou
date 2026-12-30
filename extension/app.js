@@ -1,6 +1,6 @@
 import * as pdfjs from './lib/pdf.min.mjs';
 import { ask } from './gemini.js';
-import { element, readPage, splitPages } from './pages.js';
+import { element, isTranslated, readPage, splitPages } from './pages.js';
 import { cut, measure } from './layout.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
@@ -99,6 +99,22 @@ async function picture(number) {
   return data;
 }
 
+/** Whether something is written or drawn on the page, and the text the file holds for it. */
+async function original(number) {
+  const page = await book.pdf.getPage(number);
+  const viewport = page.getViewport({ scale: 200 / page.getViewport({ scale: 1 }).width });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  await page.render({ canvas, canvasContext: context, viewport, intent: 'print' }).promise;
+  const dots = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  let dark = 0;
+  for (let i = 0; i < dots.length; i += 4) if (dots[i] < 140) dark++;
+  const source = (await page.getTextContent()).items.map(item => item.str).join(' ');
+  return { inked: dark > canvas.width * canvas.height * 0.005, source };
+}
+
 /** Runs the jobs, a few at a time; after a failure those already started are still finished. */
 async function together(jobs) {
   let next = 0;
@@ -131,37 +147,55 @@ function progress(done, total, text) {
 
 const waiting = () => { $('status').textContent = 'Google est occupé ou la limite par minute est atteinte, nouvel essai bientôt…'; };
 
-/** One text per page. Fewer pages are sent at a time when the answer is cut off or incomplete. */
-async function translatePages(key, numbers, language, signal) {
-  const prompt = `These are ${numbers.length} consecutive pages of a book, one picture per page. ` +
-    `Translate ALL their text into ${LANGUAGES[language].name}. Translate completely: never summarize, skip or ` +
-    'add anything. Keep the pages strictly apart: never move text from one page to another, even when a ' +
-    `sentence goes on to the next page. Start every page, even a blank one, with a line '@@PAGE k', k being 1 to ${numbers.length}. ` +
+function request(count, language) {
+  return `These are ${count} consecutive pages of a book, one picture per page. Translate ALL their text into ` +
+    `${LANGUAGES[language].name}. Translate like an experienced literary translator: understand each sentence and ` +
+    'give its real meaning as a native writer would write it, never word by word, with the natural word order and ' +
+    "idioms of that language, keeping the author's tone and using the same term for the same thing. Stay faithful: " +
+    'never summarize, skip or add anything, and leave no sentence in the original language. Keep the pages strictly ' +
+    'apart: never move text from one page to another; a sentence cut at the edge of a page must read naturally in ' +
+    `its two parts. Start every page, even a blank one, with a line '@@PAGE k', k being 1 to ${count}. ` +
     "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the running header. " +
-    "Then the main text: '# ' for chapter titles, '## ' for section titles, '- ' for list items, one " +
+    "Then the main text: '# ' for chapter titles only, '## ' for section titles, '- ' for list items, one " +
     "'| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where a horizontal line " +
     "separates parts of the text. Where a photograph, drawing, map or chart stands, put a line '@@PHOTO ymin xmin " +
-    "ymax xmax' with its box in thousandths of the page, in its place among the paragraphs. If the page has footnotes or annexes set apart at its foot, put a line " +
-    "'@@NOTES' and then them, with the same reference marks. Return only this.";
+    "ymax xmax' with its box in thousandths of the page, in its place among the paragraphs. If the page has " +
+    "footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, with the same reference marks. " +
+    'Write these markers exactly as shown, each alone on its line, never translated. Return only this.';
+}
+
+/** One text per page, or null. A page that did not come back well is asked again alone. */
+async function translatePages(key, numbers, language, signal) {
   const images = [];
-  for (const number of numbers) images.push(await picture(number));
-  const answer = await ask(key, prompt, images, signal, waiting);
-  let found = splitPages(answer.text);
-  if (numbers.length === 1 && found.size === 0) found = new Map([[1, answer.text]]);
-  if (answer.complete && numbers.every((_, i) => found.has(i + 1))) return numbers.map((_, i) => found.get(i + 1));
-  if (numbers.length > 1) {
-    const half = Math.ceil(numbers.length / 2);
-    return [
-      ...await translatePages(key, numbers.slice(0, half), language, signal),
-      ...await translatePages(key, numbers.slice(half), language, signal),
-    ];
+  const originals = [];
+  for (const number of numbers) {
+    images.push(await picture(number));
+    originals.push(await original(number));
   }
-  return [`${found.get(1) ?? ''}\n[Page ${numbers[0]} : non traduite entièrement]`];
+  const good = (text, i) => text !== undefined &&
+    isTranslated(text, LANGUAGES[language].rtl, originals[i].inked, originals[i].source);
+
+  const answer = await ask(key, request(numbers.length, language), images, signal, waiting);
+  const found = splitPages(answer.text);
+  if (numbers.length === 1 && !found.size) found.set(1, answer.text);
+  // The page being written when the answer was cut off is not whole
+  if (!answer.complete) found.delete(Math.max(...found.keys()));
+  const result = [];
+  for (const [i] of numbers.entries()) {
+    let text = good(found.get(i + 1), i) ? found.get(i + 1) : null;
+    for (let attempt = 1; text === null && attempt <= 2; attempt++) {
+      const again = await ask(key, request(1, language), [images[i]], signal, waiting, attempt);
+      const alone = splitPages(again.text).get(1) ?? again.text;
+      if (again.complete && good(alone, i)) text = alone;
+    }
+    result.push(text);
+  }
+  return result;
 }
 
 async function translate(key, from, to, language, signal) {
   const total = to - from + 1;
-  const id = n => `${book.name}|${book.size}|${language}|page2|${n}`;
+  const id = n => `${book.name}|${book.size}|${language}|page3|${n}`;
   const texts = new Map();
   for (let n = from; n <= to; n++) {
     const kept = await load(id(n));
@@ -182,6 +216,7 @@ async function translate(key, from, to, language, signal) {
     await together(groups.map(group => async () => {
       const translated = await translatePages(key, group, language, signal);
       for (const [i, n] of group.entries()) {
+        if (translated[i] === null) continue; // not kept: tried again the next time
         texts.set(n, translated[i]);
         await save(id(n), translated[i]);
       }
@@ -189,6 +224,11 @@ async function translate(key, from, to, language, signal) {
     }));
   } finally {
     await showPages(texts, from, to, language);
+  }
+  const failed = [];
+  for (let n = from; n <= to; n++) if (!texts.has(n)) failed.push(n);
+  if (failed.length) {
+    return `Terminé, sauf les pages ${failed.join(', ')} (laissées telles quelles). Appuyez sur « Traduire » pour les réessayer.`;
   }
 }
 
@@ -231,16 +271,33 @@ function node(block, layout) {
   return holder;
 }
 
+/** The same margins and letters on every page: those most pages of the book have. */
+async function layouts(from, to) {
+  const all = new Map();
+  for (let n = from; n <= to; n++) all.set(n, await measure(await book.pdf.getPage(n)));
+  const measured = [...all.values()].filter(layout => layout.fill !== null);
+  const usual = key => measured.map(layout => layout[key]).sort((a, b) => a - b)[Math.floor(measured.length / 2)];
+  if (measured.length) {
+    const shared = { size: usual('size'), left: usual('left'), right: usual('right'), top: usual('top') };
+    for (const layout of all.values()) {
+      // A chapter that opens low on its page keeps its blank head
+      const top = layout.fill !== null && layout.top > shared.top + layout.height * 0.08 ? layout.top : shared.top;
+      Object.assign(layout, shared, { top });
+    }
+  }
+  return all;
+}
+
 async function showPages(texts, from, to, language) {
   const result = $('result');
   result.replaceChildren();
   await Promise.all([document.fonts.load('12pt Amiri'), document.fonts.load('bold 12pt Amiri')]);
   const paper = new Map();
+  const measured = await layouts(from, to);
   for (let n = from; n <= to; n++) {
-    if (!texts.has(n)) continue;
     const page = await book.pdf.getPage(n);
-    const layout = await measure(page);
-    const content = readPage(texts.get(n));
+    const layout = measured.get(n);
+    const content = readPage(texts.get(n) ?? '');
     const sheet = document.createElement('article');
     sheet.className = 'sheet page';
     sheet.dir = LANGUAGES[language].rtl ? 'rtl' : 'ltr';
@@ -255,8 +312,8 @@ async function showPages(texts, from, to, language) {
     sheet.style.height = `${height - 1}pt`;
     sheet.style.padding = `${layout.top}pt ${layout.right}pt ${layout.bottom}pt ${layout.left}pt`;
 
-    // A cover or a full-page picture without text is shown as it is
-    if (layout.scan && !content.body.some(b => b.text) && !content.notes.length) {
+    // A page without writing, or one that could not be translated, is shown as it is
+    if (!content.body.some(b => b.text) && !content.notes.length) {
       const [whole] = await cut(page, [{ x: 0, y: 0, w: width, h: height }]);
       const image = document.createElement('img');
       image.src = whole;
@@ -292,12 +349,12 @@ async function showPages(texts, from, to, language) {
 
 /**
  * Letters like those of the original (Arabic ones a little larger, as printers set them), made
- * smaller when the page would overflow and larger when a full page would be left half empty.
+ * smaller only when the page would overflow, so that the pages look alike.
  */
 function fit(sheet, text, layout, language) {
   const usual = layout.size ?? layout.width * 0.02;
   const start = usual * (LANGUAGES[language].rtl ? 1.15 : 1);
-  const smallest = Math.min(usual * 0.6, 7);
+  const smallest = Math.min(usual * 0.55, 6.5);
   const used = () => {
     const main = [...text.children].filter(c => !c.classList.contains('notes'));
     const notes = text.querySelector('.notes');
@@ -308,10 +365,6 @@ function fit(sheet, text, layout, language) {
   let points = start;
   set(points);
   while (points > smallest && used() > text.clientHeight) set(points -= 0.3);
-  if (points === start && layout.fill > 0.85) {
-    while (points < start * 1.12 && used() < text.clientHeight * 0.86) set(points += 0.3);
-    while (used() > text.clientHeight) set(points -= 0.3);
-  }
   // Even small letters are not enough: the sheet grows and prints on two
   if (used() > text.clientHeight) {
     sheet.style.height = 'auto';
@@ -375,8 +428,8 @@ async function run(work, finished) {
   $('print').hidden = $('printHint').hidden = true;
   refresh();
   try {
-    await work(key, from, to, language, controller.signal);
-    progress(1, 1, finished);
+    const report = await work(key, from, to, language, controller.signal);
+    progress(1, 1, report ?? finished);
   } catch (error) {
     $('status').textContent = controller.signal.aborted
       ? 'Arrêté. Relancez pour continuer.'

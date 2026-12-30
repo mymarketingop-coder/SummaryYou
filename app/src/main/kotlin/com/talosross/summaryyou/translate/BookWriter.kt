@@ -44,7 +44,7 @@ object BookWriter {
         val height: Float = 0f
     )
 
-    fun write(context: Context, name: String, pages: List<String>, source: File, rightToLeft: Boolean): Uri {
+    fun write(context: Context, name: String, pages: List<String?>, source: File, rightToLeft: Boolean): Uri {
         val fonts = if (rightToLeft) {
             Fonts(
                 Typeface.createFromAsset(context.assets, "fonts/Amiri-Regular.ttf"),
@@ -58,11 +58,14 @@ object BookWriter {
             var number = 0
             ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { file ->
                 PdfRenderer(file).use { pdf ->
+                    val looks = bookLooks(pdf)
                     pages.forEachIndexed { i, section ->
                         pdf.openPage(i).use { page ->
                             val image = picture(page)
-                            val sheet = Sheet(document, page.width, page.height, rightToLeft, fonts, image, number)
-                            number = sheet.draw(readPage(section))
+                            val sheet = Sheet(
+                                document, page.width, page.height, rightToLeft, fonts, image, looks[i], number
+                            )
+                            number = sheet.draw(readPage(section.orEmpty()))
                         }
                     }
                 }
@@ -72,6 +75,17 @@ object BookWriter {
         } finally {
             document.close()
         }
+    }
+
+    /** The same margins and letters on every page: those most pages of the book have. */
+    private fun bookLooks(pdf: PdfRenderer): List<PageLook> {
+        val looks = (0 until pdf.pageCount).map { i ->
+            pdf.openPage(i).use { page ->
+                val image = picture(page)
+                look(image).also { image.recycle() }
+            }
+        }
+        return shared(looks)
     }
 
     private fun picture(page: PdfRenderer.Page): Bitmap {
@@ -104,9 +118,9 @@ object BookWriter {
         private val rightToLeft: Boolean,
         private val fonts: Fonts,
         private val image: Bitmap,
+        private val look: PageLook,
         private var number: Int
     ) {
-        private val look = look(image)
         private val unit = width / 595f
         private val leftMargin = width * look.left
         private val textWidth = (width * (1f - look.left - look.right)).toInt()
@@ -129,11 +143,12 @@ object BookWriter {
          */
         private fun withPictures(content: PageText): PageText {
             val marks = (content.body + content.notes).filter { it.kind == BlockKind.PHOTO }
-            val areas = look.pictures.ifEmpty {
-                marks.filter { it.box.size == 4 }.map {
-                    Area(it.box[1] / 1000f, it.box[0] / 1000f, it.box[3] / 1000f, it.box[2] / 1000f)
-                }
+            // Those the dots did not show, such as pale photographs, come from the translation
+            val told = marks.filter { it.box.size == 4 }.map {
+                Area(it.box[1] / 1000f, it.box[0] / 1000f, it.box[3] / 1000f, it.box[2] / 1000f)
             }
+            val areas = (look.pictures + told.filter { area -> look.pictures.none { it.overlaps(area) } })
+                .sortedBy { it.top }
             var used = 0
             val body = mutableListOf<Block>()
             for (block in content.body) {
@@ -192,10 +207,8 @@ object BookWriter {
         /** Draws one page of the original and returns the number of the last sheet used. */
         fun draw(translated: PageText): Int {
             var page = open(translated)
-            // A cover or a plate without writing is shown as it is
-            val wordless = translated.body.none { it.text.isNotBlank() } && translated.notes.isEmpty()
-            val whole = look.pictures.any { (it.right - it.left) * (it.bottom - it.top) > 0.6f }
-            if (wordless && (whole || translated.body.isNotEmpty())) {
+            // A page without writing, or one that could not be translated, is shown as it is
+            if (translated.body.none { it.text.isNotBlank() } && translated.notes.isEmpty()) {
                 page.canvas.drawBitmap(image, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), smooth)
                 document.finishPage(page)
                 return number
@@ -218,22 +231,10 @@ object BookWriter {
             }
             var total = needed()
             // Smaller letters first, then smaller pictures
-            while (total > bottom - top && (size > usual * 0.65f || shrink > 0.6f)) {
-                if (size > usual * 0.65f) size -= 0.3f * unit else shrink -= 0.1f
+            while (total > bottom - top && (size > usual * 0.55f || shrink > 0.6f)) {
+                if (size > usual * 0.55f) size -= 0.3f * unit else shrink -= 0.1f
                 total = needed()
             }
-            // A full page stays full
-            if (size == start && look.fill > 0.85f) {
-                while (size < start * 1.12f && total < (bottom - top) * 0.86f) {
-                    size += 0.3f * unit
-                    total = needed()
-                }
-                if (total > bottom - top) {
-                    size -= 0.3f * unit
-                    needed()
-                }
-            }
-
             var y = top
             fun turn() {
                 document.finishPage(page)

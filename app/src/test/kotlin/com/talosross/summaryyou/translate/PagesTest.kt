@@ -1,6 +1,8 @@
 package com.talosross.summaryyou.translate
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PagesTest {
@@ -25,5 +27,20 @@ class PagesTest {
         assertEquals("Chapter 2", page.header)
         assertEquals(listOf(BlockKind.TITLE, BlockKind.TEXT), page.body.map { it.kind })
         assertEquals(listOf("(1) A note"), page.notes.map { it.text })
+    }
+
+    @Test
+    fun `a picture marker never shows as text, even with direction signs`() {
+        val page = readPage("\u200F@@PHOTO 1 2 3 4\nPHOTO@@\n`@@photos`")
+        assertEquals(listOf(BlockKind.PHOTO, BlockKind.PHOTO, BlockKind.PHOTO), page.body.map { it.kind })
+    }
+
+    @Test
+    fun `a page left empty or in its own language is not translated`() {
+        val english = "The author said that the great days of freedom had come to everyone."
+        assertFalse(isTranslated(english, arabic = true, inked = true))
+        assertFalse(isTranslated("", arabic = true, inked = true))
+        assertTrue(isTranslated("", arabic = true, inked = false))
+        assertTrue(isTranslated("قال المؤلف إن أيام الحرية العظيمة قد أقبلت على الناس جميعا.", true, true))
     }
 }

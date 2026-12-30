@@ -12,7 +12,7 @@
     <string name="translate_failed">توقفت: %1$s. اضغط مجددًا للمتابعة.</string>
     <string name="translate_no_network">لا يوجد اتصال بالإنترنت</string>
     <string name="translate_unreadable">تعذرت قراءة هذا الملف</string>
-    <string name="translate_page_missing">[تعذرت ترجمة الصفحة %1$d كاملة]</string>
+    <string name="translate_done_except">اكتملت الترجمة ما عدا الصفحات %1$s (تُركت كما هي). اضغط مجددًا لإعادة المحاولة.</string>
     <string name="translate_cancel">إيقاف</string>
     <string name="translate_open">فتح الملف المترجم</string>
     <string name="translate_channel">ترجمة PDF</string>

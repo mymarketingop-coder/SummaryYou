@@ -23,7 +23,7 @@ async function pictureRects(page, viewport) {
       stack.push(matrix);
       if (args?.[0]) matrix = times(matrix, args[0]);
     } else if (fn === OPS.paintFormXObjectEnd) matrix = stack.pop() ?? matrix;
-    else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
+    else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintImageMaskXObject) {
       const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => viewport.convertToViewportPoint(
         matrix[0] * u + matrix[2] * v + matrix[4], matrix[1] * u + matrix[3] * v + matrix[5]));
       const x = Math.max(0, Math.min(...corners.map(c => c[0])));

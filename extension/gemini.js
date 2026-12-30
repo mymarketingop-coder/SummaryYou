@@ -1,5 +1,6 @@
-// Calls to Gemini with the user's key. A busy or withdrawn model is replaced by the next one.
-let models = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash'];
+// Calls to Gemini with the user's key. The best translator is asked first; a busy model rests a while.
+let models = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+const resting = new Map();
 
 export function wait(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -27,17 +28,20 @@ async function post(key, model, body, signal) {
   }
 }
 
-export async function ask(key, prompt, images, signal, onWait = () => {}) {
+export async function ask(key, prompt, images, signal, onWait = () => {}, skip = 0) {
   const parts = [{ text: prompt }, ...images.map(data => ({ inlineData: { mimeType: 'image/jpeg', data } }))];
   const plain = { contents: [{ parts }] };
   const quick = { ...plain, generationConfig: { thinkingConfig: { thinkingLevel: 'low' } } };
   let reason = '';
   for (let round = 0; round < 3; round++) {
-    for (const model of models) {
+    const awake = models.filter(model => (resting.get(model) ?? 0) < Date.now());
+    const usable = awake.length ? awake : models;
+    // A second try on a page starts with another model
+    const first = skip % usable.length;
+    for (const model of [...usable.slice(first), ...usable.slice(0, first)]) {
       let { code, data } = await post(key, model, quick, signal);
       if (code === 400) ({ code, data } = await post(key, model, plain, signal));
       if (code === 200) {
-        models = [model, ...models.filter(other => other !== model)];
         const candidate = data.candidates?.[0];
         const text = (candidate?.content?.parts ?? []).filter(p => !p.thought).map(p => p.text ?? '').join('').trim();
         return { text, complete: candidate?.finishReason === 'STOP' };
@@ -47,6 +51,8 @@ export async function ask(key, prompt, images, signal, onWait = () => {}) {
       if (code === 401 || code === 403 || /api key/i.test(message)) {
         throw new Error('Google refuse la clé. Vérifiez-la ou créez-en une autre.');
       }
+      if (code === 404 && models.length > 1) models = models.filter(other => other !== model);
+      else resting.set(model, Date.now() + 60000);
     }
     if (round < 2) {
       onWait();

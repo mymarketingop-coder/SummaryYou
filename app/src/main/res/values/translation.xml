@@ -12,7 +12,7 @@
     <string name="translate_failed">Stopped: %1$s. Press again to go on.</string>
     <string name="translate_no_network">no Internet connection</string>
     <string name="translate_unreadable">Cannot read this file</string>
-    <string name="translate_page_missing">[Page %1$d could not be translated completely]</string>
+    <string name="translate_done_except">Done, except pages %1$s (left as they are). Press again to retry them.</string>
     <string name="translate_cancel">Stop</string>
     <string name="translate_open">Open the translated PDF</string>
     <string name="translate_channel">PDF translation</string>

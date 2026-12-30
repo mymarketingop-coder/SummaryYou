@@ -1,7 +1,10 @@
 package com.talosross.summaryyou.translate
 
 /** A part of a page, each side as a share of the page's width or height. */
-internal data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float)
+internal data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun overlaps(other: Area) =
+        left < other.right && other.left < right && top < other.bottom && other.top < bottom
+}
 
 /**
  * What the original page looks like: its margins, the height of its lines of writing (share of the
@@ -73,4 +76,20 @@ internal fun lookOf(width: Int, height: Int, ink: BooleanArray): PageLook {
     val top = (text.first().first.toFloat() / height).coerceIn(0.06f, 0.3f)
     val fill = ((text.last().last.toFloat() / height - top) / (1f - 2 * 0.085f)).coerceIn(0f, 1f)
     return PageLook(left, right, top, 0.085f, line?.let { it.toFloat() / height }, fill, areas)
+}
+
+/** Gives every page the margins and letters that most pages with enough writing have. */
+internal fun shared(looks: List<PageLook>): List<PageLook> {
+    val written = looks.filter { it.line != null && it.fill > 0f }
+    if (written.isEmpty()) return looks
+    fun usual(value: (PageLook) -> Float) = written.map(value).sorted()[written.size / 2]
+    val left = usual { it.left }
+    val right = usual { it.right }
+    val top = usual { it.top }
+    val line = usual { it.line ?: 0f }
+    return looks.map {
+        // A chapter that opens low on its page keeps its blank head
+        val head = if (it.fill > 0f && it.top > top + 0.08f) it.top else top
+        it.copy(left = left, right = right, top = head, line = line)
+    }
 }

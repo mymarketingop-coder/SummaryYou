@@ -12,7 +12,7 @@
     <string name="translate_failed">Arrêt : %1$s. Appuyez de nouveau pour continuer.</string>
     <string name="translate_no_network">pas de connexion Internet</string>
     <string name="translate_unreadable">Impossible de lire ce fichier</string>
-    <string name="translate_page_missing">[La page %1$d n’a pas pu être traduite entièrement]</string>
+    <string name="translate_done_except">Terminé, sauf les pages %1$s (laissées telles quelles). Appuyez de nouveau pour les réessayer.</string>
     <string name="translate_cancel">Arrêter</string>
     <string name="translate_open">Ouvrir le PDF traduit</string>
     <string name="translate_channel">Traduction de PDF</string>

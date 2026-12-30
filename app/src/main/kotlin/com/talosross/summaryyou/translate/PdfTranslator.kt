@@ -36,6 +36,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 
 enum class TargetLanguage(val code: String, val promptName: String, val rightToLeft: Boolean) {
     FRENCH("fr", "French", false),
@@ -93,19 +94,21 @@ object PdfTranslator {
         val input = File(app.cacheDir, "translate_input.pdf")
         app.contentResolver.openInputStream(uri)?.use { from -> input.outputStream().use { from.copyTo(it) } }
             ?: throw IOException(app.getString(R.string.translate_unreadable))
-        val parts = android.os.ParcelFileDescriptor.open(input, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        val pages = android.os.ParcelFileDescriptor.open(input, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
             .use { file ->
                 PdfRenderer(file).use { pdf ->
                     translateAll(app, pdf, name, input.length(), language, gemini)
                 }
             }
         _state.value = TranslationState(true, app.getString(R.string.translate_writing), 0.98f)
-        val result = BookWriter.write(app, "$name (${language.code})", parts, input, language.rightToLeft)
-        _state.value = TranslationState(
-            message = app.getString(R.string.translate_done), progress = 1f, result = result
-        )
+        val result = BookWriter.write(app, "$name (${language.code})", pages, input, language.rightToLeft)
+        val failed = pages.indices.filter { pages[it] == null }.map { it + 1 }
+        val message = if (failed.isEmpty()) app.getString(R.string.translate_done)
+        else app.getString(R.string.translate_done_except, failed.joinToString(", "))
+        _state.value = TranslationState(message = message, progress = 1f, result = result)
     }
 
+    /** One text per page, null for those that could not be translated. */
     private suspend fun translateAll(
         app: Context,
         pdf: PdfRenderer,
@@ -113,36 +116,39 @@ object PdfTranslator {
         size: Long,
         language: TargetLanguage,
         gemini: Gemini
-    ): List<String> = coroutineScope {
+    ): List<String?> = coroutineScope {
         val pages = pdf.pageCount
-        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_photos")
+        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_v3")
         done.mkdirs()
-        val starts = (0 until pages step PAGES_PER_REQUEST).toList()
-        fun part(first: Int) = File(done, "$first.txt")
-        fun count() = starts.sumOf { if (part(it).exists()) minOf(PAGES_PER_REQUEST, pages - it) else 0 }
+        fun kept(page: Int) = File(done, "$page.txt")
         fun report() {
-            val ready = count()
+            val ready = (0 until pages).count { kept(it).exists() }
             _state.value = TranslationState(
                 true, app.getString(R.string.translate_progress, ready, pages), 0.95f * ready / pages
             )
         }
         report()
+        // Groups of pages that follow each other
+        val groups = mutableListOf<MutableList<Int>>()
+        for (page in (0 until pages).filter { !kept(it).exists() }) {
+            val group = groups.lastOrNull()
+            if (group != null && group.size < PAGES_PER_REQUEST && group.last() == page - 1) group.add(page)
+            else groups.add(mutableListOf(page))
+        }
         val turns = Semaphore(PARALLEL)
         // Only one page can be drawn at a time
         val drawing = Mutex()
         var failure: Exception? = null
-        starts.filter { !part(it).exists() }.map { first ->
+        groups.map { group ->
             async {
                 turns.withPermit {
                     if (failure != null) return@withPermit
                     try {
-                        val images = drawing.withLock {
-                            (first until minOf(first + PAGES_PER_REQUEST, pages)).map { render(pdf, it) }
+                        val pictures = drawing.withLock { group.map { render(pdf, it) } }
+                        // A page that failed is not kept: it is tried again the next time
+                        translate(gemini, pictures, language).forEachIndexed { i, text ->
+                            if (text != null) kept(group[i]).writeText(text)
                         }
-                        val translated = translate(app, gemini, images, first, language)
-                        part(first).writeText(
-                            translated.mapIndexed { i, text -> "@@PAGE ${first + i + 1}\n$text" }.joinToString("\n")
-                        )
                         report()
                     } catch (e: CancellationException) {
                         throw e
@@ -154,68 +160,81 @@ object PdfTranslator {
             }
         }.awaitAll()
         failure?.let { throw it }
-        val all = splitPages(starts.joinToString("\n") { part(it).readText() })
-        (1..pages).map { all[it].orEmpty() }
+        (0 until pages).map { page -> kept(page).takeIf { it.exists() }?.readText() }
     }
 
-    private fun render(pdf: PdfRenderer, number: Int): String = pdf.openPage(number).use { page ->
+    /** A page as sent to the service; [inked] says that something is on it. */
+    private class Picture(val jpeg: String, val inked: Boolean)
+
+    private fun render(pdf: PdfRenderer, number: Int): Picture = pdf.openPage(number).use { page ->
         val scale = minOf(1100f / page.width, 1600f / page.height)
         val image = createBitmap((page.width * scale).toInt(), (page.height * scale).toInt())
         image.eraseColor(Color.WHITE)
         page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        val dots = IntArray(image.width * image.height)
+        image.getPixels(dots, 0, image.width, 0, 0, image.width, image.height)
+        val inked = dots.count { Color.red(it) < 140 } > dots.size / 200
         val jpeg = ByteArrayOutputStream()
         image.compress(Bitmap.CompressFormat.JPEG, 70, jpeg)
         image.recycle()
-        Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
+        Picture(Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP), inked)
     }
 
-    /** One text per page. Fewer pages are sent at a time when the answer is cut off or incomplete. */
-    private suspend fun translate(
-        app: Context,
-        gemini: Gemini,
-        images: List<String>,
-        firstPage: Int,
-        language: TargetLanguage
-    ): List<String> {
-        val prompt = "These are ${images.size} consecutive pages of a book, one picture per page. " +
-            "Translate ALL their text into ${language.promptName}. Translate completely: never summarize, " +
-            "skip or add anything. Keep the pages strictly apart: never move text from one page to another, " +
-            "even when a sentence goes on to the next page. " +
-            "Start every page, even a blank one, with a line '@@PAGE k', k being 1 to ${images.size}. " +
+    private fun prompt(count: Int, language: TargetLanguage) =
+        "These are $count consecutive pages of a book, one picture per page. Translate ALL their text into " +
+            "${language.promptName}. Translate like an experienced literary translator: understand each sentence " +
+            "and give its real meaning as a native writer would write it, never word by word, with the natural " +
+            "word order and idioms of that language, keeping the author's tone and using the same term for the " +
+            "same thing. Stay faithful: never summarize, skip or add anything, and leave no sentence in the " +
+            "original language. Keep the pages strictly apart: never move text from one page to another; a " +
+            "sentence cut at the edge of a page must read naturally in its two parts. " +
+            "Start every page, even a blank one, with a line '@@PAGE k', k being 1 to $count. " +
             "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the " +
-            "running header. Then the main text: '# ' for chapter titles, '## ' for section titles, '- ' for " +
-            "list items, one '| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where " +
-            "a horizontal line separates parts of the text. " +
+            "running header. Then the main text: '# ' for chapter titles only, '## ' for section titles, '- ' " +
+            "for list items, one '| cell | cell |' line per table row, one line per paragraph, and '@@RULE' " +
+            "where a horizontal line separates parts of the text. " +
             "Where a photograph, drawing, map or chart stands, put a line '@@PHOTO ymin xmin ymax xmax' with " +
-            "its box in thousandths of the page, in its place among the paragraphs, and translate the rest of " +
-            "that page as usual. " +
+            "its box in thousandths of the page, in its place among the paragraphs. " +
             "If the page has footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, " +
-            "with the same reference marks. Return only this."
-        val answer = gemini.ask(prompt, images)
+            "with the same reference marks. Write these markers exactly as shown, each alone on its line, never " +
+            "translated. Return only this."
+
+    /** One text per page, or null. A page that did not come back well is asked again alone. */
+    private suspend fun translate(
+        gemini: Gemini,
+        pictures: List<Picture>,
+        language: TargetLanguage
+    ): List<String?> {
+        val answer = gemini.ask(prompt(pictures.size, language), pictures.map { it.jpeg })
         var found = splitPages(answer.text)
-        if (images.size == 1 && found.isEmpty()) found = mapOf(1 to answer.text)
-        if (answer.complete && (1..images.size).all { it in found }) {
-            return (1..images.size).map { found.getValue(it) }
+        if (pictures.size == 1 && found.isEmpty()) found = mapOf(1 to answer.text)
+        // The page being written when the answer was cut off is not whole
+        if (!answer.complete && found.isNotEmpty()) found = found - found.keys.max()
+        return pictures.mapIndexed { i, picture ->
+            fun good(text: String) = isTranslated(text, language.rightToLeft, picture.inked)
+            var text = found[i + 1]?.takeIf(::good)
+            var attempt = 1
+            while (text == null && attempt <= 2) {
+                val again = gemini.ask(prompt(1, language), listOf(picture.jpeg), attempt++)
+                val alone = splitPages(again.text)[1] ?: again.text
+                if (again.complete && good(alone)) text = alone
+            }
+            text
         }
-        if (images.size > 1) {
-            val half = images.size / 2
-            return translate(app, gemini, images.take(half), firstPage, language) +
-                translate(app, gemini, images.drop(half), firstPage + half, language)
-        }
-        val missing = app.getString(R.string.translate_page_missing, firstPage + 1)
-        return listOf(found[1].orEmpty() + "\n" + missing)
     }
 
     private data class Answer(val text: String, val complete: Boolean)
 
     private class Gemini(private val key: String) {
+        // The best translator is asked first; a busy model rests a while
         @Volatile
         private var models = listOf(
-            "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"
+            "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"
         )
+        private val resting = ConcurrentHashMap<String, Long>()
 
         /** Tries each model in turn; waits a minute between rounds, for the limit per minute. */
-        suspend fun ask(prompt: String, images: List<String>): Answer {
+        suspend fun ask(prompt: String, images: List<String>, skip: Int = 0): Answer {
             val parts = JSONArray().put(JSONObject().put("text", prompt))
             images.forEach {
                 parts.put(
@@ -233,7 +252,9 @@ object PdfTranslator {
             ).toString().toByteArray()
             val reasons = mutableListOf<String>()
             for (round in 0..2) {
-                for (model in models) {
+                val usable = models.filter { (resting[it] ?: 0L) < System.currentTimeMillis() }.ifEmpty { models }
+                // A second try on a page starts with another model
+                for (model in usable.indices.map { usable[(it + skip) % usable.size] }) {
                     currentCoroutineContext().ensureActive()
                     val (code, text) = try {
                         val first = post(model, quick)
@@ -244,14 +265,14 @@ object PdfTranslator {
                         0 to ""
                     }
                     if (code == 200) {
-                        // The model that works is asked first from now on
-                        models = listOf(model) + (models - model)
                         return read(text)
                     }
                     val message = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
                         .getOrDefault(if (code == 0) "timeout" else "")
                     reasons.add("$code ${message.take(80)}")
                     if (code == 401 || code == 403) throw IOException(reasons.last())
+                    if (code == 404 && models.size > 1) models = models - model
+                    else resting[model] = System.currentTimeMillis() + 60_000
                 }
                 if (round < 2) delay(if (round == 0) 20_000L else 65_000L)
             }
