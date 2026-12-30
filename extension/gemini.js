@@ -10,7 +10,7 @@ export function wait(ms, signal) {
   });
 }
 
-async function post(key, model, body, signal) {
+async function post(key, model, body, signal, time) {
   try {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -18,7 +18,7 @@ async function post(key, model, body, signal) {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(150000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(time)]),
       });
     return { code: response.status, data: await response.json().catch(() => ({})) };
   } catch (error) {
@@ -28,10 +28,15 @@ async function post(key, model, body, signal) {
   }
 }
 
-export async function ask(key, prompt, images, signal, onWait = () => {}, skip = 0) {
+/** [images] are JPEG pictures; [video] is a part that points to a video. */
+export async function ask(key, prompt, images, signal, onWait = () => {}, skip = 0, video = null) {
   const parts = [{ text: prompt }, ...images.map(data => ({ inlineData: { mimeType: 'image/jpeg', data } }))];
-  const plain = { contents: [{ parts }] };
-  const quick = { ...plain, generationConfig: { thinkingConfig: { thinkingLevel: 'low' } } };
+  if (video) parts.unshift(video);
+  // A video is read at low resolution: three times fewer tokens of the free quota
+  const config = video ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' } : {};
+  const plain = { contents: [{ parts }], generationConfig: config };
+  const quick = { ...plain, generationConfig: { ...config, thinkingConfig: { thinkingLevel: 'low' } } };
+  const time = video ? 600000 : 150000;
   let reason = '';
   for (let round = 0; round < 4; round++) {
     const awake = models.filter(model => (resting.get(model) ?? 0) < Date.now());
@@ -39,8 +44,8 @@ export async function ask(key, prompt, images, signal, onWait = () => {}, skip =
     // A second try on a page starts with another model
     const first = skip % usable.length;
     for (const model of [...usable.slice(first), ...usable.slice(0, first)]) {
-      let { code, data } = await post(key, model, quick, signal);
-      if (code === 400) ({ code, data } = await post(key, model, plain, signal));
+      let { code, data } = await post(key, model, quick, signal, time);
+      if (code === 400) ({ code, data } = await post(key, model, plain, signal, time));
       if (code === 200) {
         const candidate = data.candidates?.[0];
         const text = (candidate?.content?.parts ?? []).filter(p => !p.thought).map(p => p.text ?? '').join('').trim();
@@ -48,6 +53,9 @@ export async function ask(key, prompt, images, signal, onWait = () => {}, skip =
       }
       const message = data.error?.message ?? '';
       reason = `${code || ''} ${message.slice(0, 140)}`.trim();
+      if (video && (code === 400 || code === 403) && !/api key/i.test(message)) {
+        throw new Error('Google ne peut pas lire cette vidéo (privée, non répertoriée ou trop longue).');
+      }
       if (code === 401 || code === 403 || /api key/i.test(message)) {
         throw new Error('Google refuse la clé. Vérifiez-la ou créez-en une autre.');
       }

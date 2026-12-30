@@ -1,5 +1,6 @@
 import * as pdfjs from './lib/pdf.min.mjs';
-import { ask } from './gemini.js';
+import { ask, wait } from './gemini.js';
+import { download, forget, upload, youtubeAddress } from './video.js';
 import { BAD, FLAWED, GOOD, element, numbered, quality, readPage, splitPages, withoutStrays } from './pages.js';
 import { cut, measure } from './layout.js';
 
@@ -14,6 +15,7 @@ const LANGUAGES = {
 
 let book = null; // { pdf, name, size }
 let controller = null;
+let title = 'resume'; // the name the PDF is saved under
 
 // What is done is kept here, so that a stopped work goes on where it was
 const database = new Promise((resolve, reject) => {
@@ -45,9 +47,12 @@ $('key').addEventListener('input', () => {
 $('getKey').addEventListener('click', () => chrome.tabs.create({ url: 'https://aistudio.google.com/app/apikey' }));
 
 function refresh() {
-  const ready = book && $('key').value.trim() && !controller;
-  $('translate').disabled = !ready;
-  $('summarize').disabled = !ready;
+  const idle = !controller && Boolean($('key').value.trim());
+  $('translate').disabled = !(idle && book);
+  for (const button of document.querySelectorAll('[data-summary] button')) {
+    const video = button.parentElement.dataset.summary === 'video';
+    button.disabled = !(idle && (video ? $('link').value.trim() || $('video').files[0] : book));
+  }
   $('stop').hidden = !controller;
 }
 
@@ -460,7 +465,7 @@ function fit(sheet, text, layout, language) {
 
 async function summarize(key, from, to, language, signal) {
   const groups = chunks(from, to, 16);
-  const lang = LANGUAGES[language].name;
+  const lang = summaryLanguage(language, 'book');
   const parts = [];
   let done = 0;
   const report = () => progress(done, groups.length + 1, `Lecture du livre : ${done} parties sur ${groups.length}`);
@@ -493,28 +498,59 @@ async function summarize(key, from, to, language, signal) {
     if (!answer.text) throw new Error('Google n\'a pas rédigé le résumé final.');
     summary = answer.text;
   }
+  title = book.name;
+  showSummary(summary);
+}
+
+const summaryLanguage = (language, what) =>
+  language === 'own' ? `the language of the ${what} itself, without translating it` : LANGUAGES[language].name;
+
+function showSummary(summary) {
   const sheet = document.createElement('article');
   sheet.className = 'sheet flow';
-  sheet.dir = LANGUAGES[language].rtl ? 'rtl' : 'ltr';
-  sheet.lang = language;
+  const rtl = (summary.match(/\p{Script=Arabic}/gu)?.length ?? 0) > summary.length / 3;
+  sheet.dir = rtl ? 'rtl' : 'ltr';
+  if (rtl) sheet.lang = 'ar';
   sheet.append(...readPage(summary).body.map(element));
   $('result').replaceChildren(sheet);
   $('pageSize').textContent = '@page { size: A4; margin: 0; }';
 }
 
+async function summarizeVideo(key, language, signal) {
+  const link = $('link').value.trim();
+  const chosen = $('video').files[0];
+  const youtube = chosen ? null : youtubeAddress(link);
+  let stored = null;
+  let part = { fileData: { fileUri: youtube } };
+  try {
+    if (!youtube) {
+      progress(0, 3, chosen ? 'Envoi de la vidéo à Google…' : 'Téléchargement de la vidéo…');
+      const blob = chosen ?? await download(link, signal);
+      progress(1, 3, 'Envoi de la vidéo à Google…');
+      stored = await upload(key, blob, signal, wait);
+      part = { fileData: { fileUri: stored.uri, mimeType: stored.mimeType } };
+    }
+    progress(2, 3, 'Google regarde la vidéo… Cela peut prendre quelques minutes.');
+    const answer = await ask(key,
+      `Summarize this video faithfully in ${summaryLanguage(language, 'video')}: first a short overview, then the ` +
+      "main points in order, with names, figures and conclusions. Use '## ' for headings and '- ' for list items. " +
+      'Return only the summary.', [], signal, waiting, 0, part);
+    if (!answer.text) throw new Error('Google n\'a pas résumé cette vidéo.');
+    title = chosen ? chosen.name.replace(/\.\w+$/, '') : 'resume video';
+    showSummary(answer.text);
+  } finally {
+    if (stored) forget(key, stored);
+  }
+}
+
 async function run(work, finished) {
   const key = $('key').value.trim();
-  const language = document.querySelector('input[name="language"]:checked').value;
-  const from = Math.max(1, Math.floor(Number($('from').value) || 1));
-  const to = Math.min(book.pdf.numPages, Math.floor(Number($('to').value) || book.pdf.numPages));
-  if (from > to) { $('status').textContent = 'Vérifiez les numéros de pages.'; return; }
-  chrome.storage.local.set({ language });
   controller = new AbortController();
   $('result').replaceChildren();
   $('print').hidden = $('printHint').hidden = true;
   refresh();
   try {
-    const report = await work(key, from, to, language, controller.signal);
+    const report = await work(key, controller.signal);
     progress(1, 1, report ?? finished);
   } catch (error) {
     $('status').textContent = controller.signal.aborted
@@ -528,11 +564,52 @@ async function run(work, finished) {
   }
 }
 
-$('translate').addEventListener('click', () => run(translate, 'Traduction terminée.'));
-$('summarize').addEventListener('click', () => run(summarize, 'Résumé terminé.'));
+/** Runs a work on the chosen pages of the book. */
+function onPages(work, language, finished) {
+  const from = Math.max(1, Math.floor(Number($('from').value) || 1));
+  const to = Math.min(book.pdf.numPages, Math.floor(Number($('to').value) || book.pdf.numPages));
+  if (from > to) { $('status').textContent = 'Vérifiez les numéros de pages.'; return; }
+  run((key, signal) => work(key, from, to, language, signal), finished);
+}
+
+$('translate').addEventListener('click', () => {
+  const language = document.querySelector('input[name="language"]:checked').value;
+  chrome.storage.local.set({ language });
+  title = book.name;
+  onPages(translate, language, 'Traduction terminée.');
+});
+for (const button of document.querySelectorAll('[data-summary] button')) {
+  button.addEventListener('click', async () => {
+    const { language } = button.dataset;
+    if (button.parentElement.dataset.summary === 'book') return onPages(summarize, language, 'Résumé terminé.');
+    // The browser only asks for the right to read a site straight after a click
+    const link = $('link').value.trim();
+    if (!$('video').files[0] && !youtubeAddress(link)) {
+      if (!/^https?:\/\//.test(link)) { $('status').textContent = 'Collez un lien complet qui commence par https://'; return; }
+      if (!await chrome.permissions.request({ origins: ['https://*/*', 'http://*/*'] })) {
+        $('status').textContent = 'Sans cette autorisation, téléchargez la vidéo et choisissez le fichier.';
+        return;
+      }
+    }
+    run((key, signal) => summarizeVideo(key, language, signal), 'Résumé terminé.');
+  });
+}
+$('link').addEventListener('input', () => {
+  // The last choice wins: a link, or a file
+  $('video').value = '';
+  $('videoName').textContent = 'Ou choisir une vidéo téléchargée';
+  refresh();
+});
+$('video').addEventListener('change', () => {
+  const file = $('video').files[0];
+  if (!file) return;
+  $('link').value = '';
+  $('videoName').textContent = file.name;
+  refresh();
+});
 $('stop').addEventListener('click', () => controller?.abort(new Error('stop')));
 $('print').addEventListener('click', () => {
-  document.title = book.name;
+  document.title = title;
   window.print();
 });
 addEventListener('beforeunload', event => { if (controller) event.preventDefault(); });

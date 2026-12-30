@@ -10,14 +10,15 @@ section { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 1
 button { width: 100%; border: 0; border-radius: 10px; padding: 13px; font: inherit; font-weight: 600; cursor: pointer; background: var(--green); color: #fff; margin-top: 6px; }
 button.second { background: #dcebe8; color: var(--green); }
 button:disabled { opacity: .45; cursor: default; }
-input[type=password], input[type=number] { font: inherit; padding: 9px; border: 1px solid #b9c9c6; border-radius: 8px; }
-input[type=password] { width: 100%; margin-top: 8px; }
+input[type=password], input[type=number], input[type=url] { font: inherit; padding: 9px; border: 1px solid #b9c9c6; border-radius: 8px; }
+input[type=password], input[type=url] { width: 100%; margin-top: 8px; }
+.pick { display: block; border: 2px dashed var(--green); border-radius: 10px; padding: 12px; margin: 8px 0; text-align: center; cursor: pointer; overflow-wrap: anywhere; }
 #drop { display: block; border: 2px dashed var(--green); border-radius: 10px; padding: 18px; text-align: center; cursor: pointer; }
 #drop.over { background: #dcebe8; }
 .range { margin-top: 10px; }
 .range input { width: 90px; }
 .choice { display: flex; gap: 28px; }
-.actions { display: flex; gap: 10px; }
+.actions { display: flex; gap: 8px; }
 progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
 .hint { font-size: 13px; color: #5a6b68; }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Summary You - livres PDF</title>
+  <title>Summary You - livres et vidéos</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -28,17 +28,37 @@
     </section>
 
     <section>
-      <h2>3. En quelle langue ?</h2>
+      <h2>3. Traduire le livre en</h2>
       <div class="choice">
         <label><input type="radio" name="language" value="ar" checked> العربية الفصحى</label>
         <label><input type="radio" name="language" value="fr"> Français</label>
       </div>
     </section>
 
-    <div class="actions">
-      <button id="translate">Traduire</button>
-      <button id="summarize">Résumer</button>
-    </div>
+      <button id="translate">Traduire le livre</button>
+    </section>
+
+    <section>
+      <h2>Résumer le livre</h2>
+      <div class="actions" data-summary="book">
+        <button data-language="own">Langue du livre</button>
+        <button data-language="ar">العربية</button>
+        <button data-language="fr">Français</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Résumer une vidéo</h2>
+      <input id="link" type="url" placeholder="Lien YouTube ou autre vidéo">
+      <label class="pick">
+        <input id="video" type="file" accept="video/*,audio/*" hidden>
+        <span id="videoName">Ou choisir une vidéo téléchargée</span>
+      </label>
+      <div class="actions" data-summary="video">
+        <button data-language="own">Langue de la vidéo</button>
+        <button data-language="ar">العربية</button>
+        <button data-language="fr">Français</button>
+      </div>
 
     <progress id="progress" max="1" value="0" hidden></progress>
     <p id="status" role="status"></p>

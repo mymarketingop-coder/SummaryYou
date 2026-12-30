@@ -34,7 +34,7 @@ def module(path):
 files = {p.name: b64(p.relative_to(ROOT)) for folder in ('cmaps', 'standard_fonts', 'wasm')
          for p in sorted((ROOT / 'lib' / folder).iterdir()) if p.suffix in ('.bcmap', '.pfb', '.ttf', '.wasm')}
 
-code = ''.join(module(name) for name in ('gemini.js', 'pages.js', 'layout.js', 'app.js'))
+code = ''.join(module(name) for name in ('gemini.js', 'pages.js', 'layout.js', 'video.js', 'app.js'))
 code = replace(code, "pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');",
                "pdfjs.GlobalWorkerOptions.workerSrc = script('worker');")
 start = code.index('      cMapUrl:')
@@ -66,6 +66,7 @@ const chrome = {
       try { localStorage.setItem('summaryyou', JSON.stringify({ ...await this.get(), ...values })); } catch {}
     },
   } },
+  permissions: { request: async () => true },
   tabs: { create: ({ url }) => window.open(url) },
 };
 """
