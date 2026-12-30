@@ -118,7 +118,7 @@ object PdfTranslator {
         gemini: Gemini
     ): List<String?> = coroutineScope {
         val pages = pdf.pageCount
-        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_v3")
+        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_v4")
         done.mkdirs()
         fun kept(page: Int) = File(done, "$page.txt")
         fun report() {
@@ -144,10 +144,15 @@ object PdfTranslator {
                 turns.withPermit {
                     if (failure != null) return@withPermit
                     try {
-                        val pictures = drawing.withLock { group.map { render(pdf, it) } }
+                        val drawn = drawing.withLock { group.map { it to render(pdf, it) } }
+                        // A cover or a plate stays as it is in the original: nothing is asked
+                        val (plates, written) = drawn.partition { it.second.plate }
+                        plates.forEach { kept(it.first).writeText("") }
                         // A page that failed is not kept: it is tried again the next time
-                        translate(gemini, pictures, language).forEachIndexed { i, text ->
-                            if (text != null) kept(group[i]).writeText(text)
+                        if (written.isNotEmpty()) {
+                            translate(gemini, written.map { it.second }, language).forEachIndexed { i, text ->
+                                if (text != null) kept(written[i].first).writeText(text)
+                            }
                         }
                         report()
                     } catch (e: CancellationException) {
@@ -163,8 +168,11 @@ object PdfTranslator {
         (0 until pages).map { page -> kept(page).takeIf { it.exists() }?.readText() }
     }
 
-    /** A page as sent to the service; [inked] says that something is on it. */
-    private class Picture(val jpeg: String, val inked: Boolean)
+    /**
+     * A page as sent to the service; [inked] says that something is on it, [plate] that it is mostly
+     * dark, as a cover or a full-page photograph is and a page of writing never is.
+     */
+    private class Picture(val jpeg: String, val inked: Boolean, val plate: Boolean)
 
     private fun render(pdf: PdfRenderer, number: Int): Picture = pdf.openPage(number).use { page ->
         val scale = minOf(1100f / page.width, 1600f / page.height)
@@ -173,11 +181,13 @@ object PdfTranslator {
         page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         val dots = IntArray(image.width * image.height)
         image.getPixels(dots, 0, image.width, 0, 0, image.width, image.height)
-        val inked = dots.count { Color.red(it) < 140 } > dots.size / 200
+        val dark = dots.count { Color.red(it) < 140 }
+        val inked = dark > dots.size / 200
+        val plate = dark > dots.size * 0.35
         val jpeg = ByteArrayOutputStream()
         image.compress(Bitmap.CompressFormat.JPEG, 70, jpeg)
         image.recycle()
-        Picture(Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP), inked)
+        Picture(Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP), inked, plate)
     }
 
     private fun prompt(count: Int, language: TargetLanguage) =
@@ -190,11 +200,15 @@ object PdfTranslator {
             "sentence cut at the edge of a page must read naturally in its two parts. " +
             "Start every page, even a blank one, with a line '@@PAGE k', k being 1 to $count. " +
             "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the " +
-            "running header. Then the main text: '# ' for chapter titles only, '## ' for section titles, '- ' " +
+            "running header. Then the main text: '# ' for chapter titles and the large title of a title page only, '## ' for section titles, '- ' " +
             "for list items, one '| cell | cell |' line per table row, one line per paragraph, and '@@RULE' " +
             "where a horizontal line separates parts of the text. " +
-            "Where a photograph, drawing, map or chart stands, put a line '@@PHOTO ymin xmin ymax xmax' with " +
-            "its box in thousandths of the page, in its place among the paragraphs. " +
+            "Put '>> ' at the start of every line that is centred on the page. " +
+            "Where a photograph, logo, drawing, map or chart stands, put a line '@@PHOTO ymin xmin ymax xmax' with " +
+            "its box in thousandths of the page, in its place among the paragraphs. The writing that is part of " +
+            "a picture or logo stays in the picture: do not write it again. " +
+            "Use no other writing system than that of ${language.promptName}, except for names printed in " +
+            "Latin letters. Never add notes, brackets, explanations or a second version of a sentence. " +
             "If the page has footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, " +
             "with the same reference marks. Write these markers exactly as shown, each alone on its line, never " +
             "translated. Return only this."

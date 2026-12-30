@@ -190,9 +190,11 @@ object BookWriter {
             }
             val layout = StaticLayout.Builder.obtain(block.text, 0, block.text.length, paint, textWidth)
                 .setTextDirection(if (rightToLeft) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setAlignment(
+                    if (block.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+                )
                 .setJustificationMode(
-                    if (block.kind == BlockKind.TEXT) Layout.JUSTIFICATION_MODE_INTER_WORD
+                    if (block.kind == BlockKind.TEXT && !block.centered) Layout.JUSTIFICATION_MODE_INTER_WORD
                     else Layout.JUSTIFICATION_MODE_NONE
                 )
                 // Amiri already leaves room between its lines

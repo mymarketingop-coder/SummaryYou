@@ -112,7 +112,9 @@ async function original(number) {
   let dark = 0;
   for (let i = 0; i < dots.length; i += 4) if (dots[i] < 140) dark++;
   const source = (await page.getTextContent()).items.map(item => item.str).join(' ');
-  return { inked: dark > canvas.width * canvas.height * 0.005, source };
+  const area = canvas.width * canvas.height;
+  // Mostly dark, as a cover or a full-page photograph is and a page of writing never is
+  return { inked: dark > area * 0.005, plate: dark > area * 0.35, source };
 }
 
 /** Runs the jobs, a few at a time; after a failure those already started are still finished. */
@@ -156,10 +158,14 @@ function request(count, language) {
     'apart: never move text from one page to another; a sentence cut at the edge of a page must read naturally in ' +
     `its two parts. Start every page, even a blank one, with a line '@@PAGE k', k being 1 to ${count}. ` +
     "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the running header. " +
-    "Then the main text: '# ' for chapter titles only, '## ' for section titles, '- ' for list items, one " +
+    "Then the main text: '# ' for chapter titles and the large title of a title page only, '## ' for section titles, '- ' for list items, one " +
     "'| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where a horizontal line " +
-    "separates parts of the text. Where a photograph, drawing, map or chart stands, put a line '@@PHOTO ymin xmin " +
-    "ymax xmax' with its box in thousandths of the page, in its place among the paragraphs. If the page has " +
+    "separates parts of the text. Put '>> ' at the start of every line that is centred on the page. " +
+    "Where a photograph, logo, drawing, map or chart stands, put a line '@@PHOTO ymin xmin " +
+    "ymax xmax' with its box in thousandths of the page, in its place among the paragraphs. The writing that " +
+    "is part of a picture or logo stays in the picture: do not write it again. Use no other writing system than " +
+    `that of ${LANGUAGES[language].name}, except for names printed in Latin letters. Never add notes, brackets, ` +
+    "explanations or a second version of a sentence. If the page has " +
     "footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, with the same reference marks. " +
     'Write these markers exactly as shown, each alone on its line, never translated. Return only this.';
 }
@@ -195,7 +201,7 @@ async function translatePages(key, numbers, language, signal) {
 
 async function translate(key, from, to, language, signal) {
   const total = to - from + 1;
-  const id = n => `${book.name}|${book.size}|${language}|page3|${n}`;
+  const id = n => `${book.name}|${book.size}|${language}|page4|${n}`;
   const texts = new Map();
   for (let n = from; n <= to; n++) {
     const kept = await load(id(n));
@@ -204,7 +210,12 @@ async function translate(key, from, to, language, signal) {
   const report = () => progress(texts.size, total, `${texts.size} pages traduites sur ${total}`);
   report();
   const missing = [];
-  for (let n = from; n <= to; n++) if (!texts.has(n)) missing.push(n);
+  for (let n = from; n <= to; n++) {
+    if (texts.has(n)) continue;
+    // A cover or a plate stays as it is in the original: nothing is asked
+    if ((await original(n)).plate) texts.set(n, '');
+    else missing.push(n);
+  }
   // Groups of up to 4 pages that follow each other
   const groups = [];
   for (const n of missing) {
@@ -281,7 +292,7 @@ async function layouts(from, to) {
     const shared = { size: usual('size'), left: usual('left'), right: usual('right'), top: usual('top') };
     for (const layout of all.values()) {
       // A chapter that opens low on its page keeps its blank head
-      const top = layout.fill !== null && layout.top > shared.top + layout.height * 0.08 ? layout.top : shared.top;
+      const top = layout.top > shared.top + layout.height * 0.08 ? layout.top : shared.top;
       Object.assign(layout, shared, { top });
     }
   }

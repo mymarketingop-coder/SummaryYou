@@ -37,6 +37,7 @@ progress { width: 100%; margin-top: 14px; accent-color: var(--orange); }
 .sheet h3 { font-size: 1.5em; text-align: start; }
 .sheet h4 { font-size: 1.2em; text-align: start; }
 .sheet p.item { text-align: start; }
+.sheet p.center, .sheet h3.center, .sheet h4.center { text-align: center; }
 .sheet hr { border: 0; border-top: .8pt solid #000; width: 100%; margin: .5em 0; }
 .notes { margin-top: auto; font-size: .8em; }
 .notes::before { content: ""; display: block; width: 33%; border-top: .8pt solid #000; margin-bottom: .6em; }

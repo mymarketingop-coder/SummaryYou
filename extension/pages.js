@@ -4,6 +4,10 @@ const MARK = /^[ \t]*@@PAGE[ \t]+(\d+)[ \t]*$/gm;
 const INVISIBLE = /[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 const PHOTO = /(?:@@\s*PHOTOS?|PHOTOS?\s*@@)/i;
 
+const CENTERED = /^((?:#+\s*)?)>>\s*/;
+// Any other writing system in a French or Arabic translation is a mistake of the service
+const STRAY = /(?![\p{Script=Latin}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Common}\p{Script=Inherited}])\p{L}/gu;
+
 const tidy = text => text.replace(INVISIBLE, '').replaceAll('**', '')
   .replace(/^[ \t>`'"*-]+(?=@@)/gm, '');
 
@@ -25,6 +29,7 @@ export function isTranslated(section, arabic, inked, source) {
   if (!letters) return !inked || page.body.some(block => block.kind === 'photo');
   // Much less writing than the original holds: a part was left out
   if (letters < (source.match(/\p{L}/gu)?.length ?? 0) * 0.3) return false;
+  if ((text.match(STRAY) ?? []).some(letter => !source.includes(letter))) return false;
   if (letters < 40) return true;
   if (arabic) return (text.match(/\p{Script=Arabic}/gu)?.filter(c => /\p{L}/u.test(c)).length ?? 0) * 2 >= letters;
   // Mostly the very words of the original: it was copied, not translated
@@ -37,7 +42,9 @@ export function readPage(section) {
   const page = { number: '', header: '', body: [], notes: [] };
   let target = page.body;
   for (const raw of tidy(section).split('\n')) {
-    const line = raw.trim();
+    let line = raw.trim();
+    const centered = CENTERED.test(line);
+    line = line.replace(CENTERED, '$1');
     if (!line) continue;
     if (line.startsWith('@@NUMBER')) page.number = line.slice(8).trim();
     else if (line.startsWith('@@HEADER')) page.header = line.slice(8).trim();
@@ -52,11 +59,11 @@ export function readPage(section) {
     }
     else if (line.startsWith('@@RULE')) target.push({ kind: 'rule', text: '' });
     else if (line.startsWith('|') && /^[|\-: ]+$/.test(line)) continue;
-    else if (line.startsWith('# ')) target.push({ kind: 'title', text: line.slice(2) });
-    else if (line.startsWith('##')) target.push({ kind: 'section', text: line.replace(/^[# ]+/, '') });
-    else if (line.startsWith('- ') || line.startsWith('* ')) target.push({ kind: 'item', text: '• ' + line.slice(2) });
-    else if (line.startsWith('|')) target.push({ kind: 'item', text: line.replace(/^\||\|$/g, '').replaceAll('|', ' — ') });
-    else target.push({ kind: 'text', text: line });
+    else if (line.startsWith('# ')) target.push({ centered, kind: 'title', text: line.slice(2) });
+    else if (line.startsWith('##')) target.push({ centered, kind: 'section', text: line.replace(/^[# ]+/, '') });
+    else if (line.startsWith('- ') || line.startsWith('* ')) target.push({ centered, kind: 'item', text: '• ' + line.slice(2) });
+    else if (line.startsWith('|')) target.push({ centered, kind: 'item', text: line.replace(/^\||\|$/g, '').replaceAll('|', ' — ') });
+    else target.push({ centered, kind: 'text', text: line });
   }
   return page;
 }
@@ -68,5 +75,6 @@ export function element(block) {
   const node = document.createElement(tag);
   node.textContent = block.text;
   if (block.kind === 'item') node.className = 'item';
+  if (block.centered) node.classList.add('center');
   return node;
 }

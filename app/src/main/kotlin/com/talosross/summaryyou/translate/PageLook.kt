@@ -70,7 +70,12 @@ internal fun lookOf(width: Int, height: Int, ink: BooleanArray): PageLook {
         it !in pictures && it.first > height * 0.07f && it.last < height * 0.93f
     }
     val spans = text.mapNotNull { columns(it) }
-    if (spans.size < 5) return PageLook(0.1f, 0.1f, 0.085f, 0.085f, line?.let { it.toFloat() / height }, 0f, areas)
+    if (spans.size < 5) {
+        // A title page or a dedication starts where it does in the original
+        val first = listOfNotNull(text.firstOrNull()?.first, pictures.firstOrNull()?.first).minOrNull()
+        val start = first?.let { (it.toFloat() / height).coerceIn(0.06f, 0.6f) } ?: 0.085f
+        return PageLook(0.1f, 0.1f, start, 0.085f, line?.let { it.toFloat() / height }, 0f, areas)
+    }
     val left = (spans.minOf { it.first }.toFloat() / width).coerceIn(0.05f, 0.2f)
     val right = (1f - (spans.maxOf { it.last } + 1f) / width).coerceIn(0.05f, 0.2f)
     val top = (text.first().first.toFloat() / height).coerceIn(0.06f, 0.3f)
@@ -89,7 +94,7 @@ internal fun shared(looks: List<PageLook>): List<PageLook> {
     val line = usual { it.line ?: 0f }
     return looks.map {
         // A chapter that opens low on its page keeps its blank head
-        val head = if (it.fill > 0f && it.top > top + 0.08f) it.top else top
+        val head = if (it.top > top + 0.08f) it.top else top
         it.copy(left = left, right = right, top = head, line = line)
     }
 }

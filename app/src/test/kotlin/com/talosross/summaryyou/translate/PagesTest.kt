@@ -43,4 +43,12 @@ class PagesTest {
         assertTrue(isTranslated("", arabic = true, inked = false))
         assertTrue(isTranslated("قال المؤلف إن أيام الحرية العظيمة قد أقبلت على الناس جميعا.", true, true))
     }
+
+    @Test
+    fun `centred lines are marked and stray writing is refused`() {
+        val page = readPage(">> # Chaos\n# >> Signs\nText")
+        assertEquals(listOf(true, true, false), page.body.map { it.centered })
+        assertEquals(listOf("Chaos", "Signs", "Text"), page.body.map { it.text })
+        assertFalse(isTranslated("قال ใคร ไม่ المؤلف", arabic = true, inked = true))
+    }
 }

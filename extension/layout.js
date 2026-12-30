@@ -64,6 +64,14 @@ export async function measure(page) {
     }
   }
   const rects = await pictureRects(page, viewport);
+  if (layout.fill === null) {
+    // A title page or a dedication starts where it does in the original
+    const tops = [
+      ...items.map(item => viewport.convertToViewportPoint(item.transform[4], item.transform[5])[1] - item.height),
+      ...rects.filter(r => r.h < height * 0.8).map(r => r.y),
+    ].filter(y => y > height * 0.07 && y < height * 0.93);
+    if (tops.length) layout.top = clamp(Math.min(...tops), height * 0.06, height * 0.6);
+  }
   layout.scan = rects.some(r => r.w * r.h > width * height * 0.8);
   layout.pictures = rects.filter(r => r.w * r.h <= width * height * 0.8);
   return layout;
