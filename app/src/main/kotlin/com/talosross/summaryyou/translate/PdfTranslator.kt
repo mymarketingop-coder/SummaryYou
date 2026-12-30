@@ -53,7 +53,7 @@ data class TranslationState(
 )
 
 private const val PAGES_PER_REQUEST = 4
-private const val PARALLEL = 3
+private const val PARALLEL = 2
 private const val TAG = "PdfTranslator"
 
 /**
@@ -127,7 +127,7 @@ object PdfTranslator {
         for (page in 0 until pages) {
             val old = File(before, "$page.txt")
             if (!kept(page).exists() && old.exists() &&
-                quality(old.readText(), language.rightToLeft, false) == Quality.GOOD
+                quality(old.readText(), language.rightToLeft, false) != Quality.BAD
             ) old.copyTo(kept(page))
         }
         fun report() {
@@ -159,8 +159,9 @@ object PdfTranslator {
                         plates.forEach { kept(it.first).writeText("") }
                         // A page that failed is not kept: it is tried again the next time
                         if (written.isNotEmpty()) {
-                            translate(gemini, written.map { it.second }, language).forEachIndexed { i, text ->
-                                if (text != null) kept(written[i].first).writeText(text)
+                            translate(gemini, written.map { it.second }, language) { i, text ->
+                                kept(written[i].first).writeText(text)
+                                report()
                             }
                         }
                         report()
@@ -174,6 +175,12 @@ object PdfTranslator {
             }
         }.awaitAll()
         failure?.let { throw it }
+        // Those still missing are asked once more, one at a time
+        for (page in (0 until pages).filter { !kept(it).exists() }) {
+            val picture = drawing.withLock { render(pdf, page) }
+            translate(gemini, listOf(picture), language) { _, text -> kept(page).writeText(text) }
+            report()
+        }
         (0 until pages).map { page -> kept(page).takeIf { it.exists() }?.readText() }
     }
 
@@ -229,18 +236,24 @@ object PdfTranslator {
             "with the same reference marks. Write these markers exactly as shown, each alone on its line, never " +
             "translated. Return only this."
 
-    /** One text per page, or null. A page that did not come back well is asked again alone. */
+    /** Hands over each page as soon as it is good; one that did not come back well is asked again alone. */
     private suspend fun translate(
         gemini: Gemini,
         pictures: List<Picture>,
-        language: TargetLanguage
-    ): List<String?> {
+        language: TargetLanguage,
+        ready: (Int, String) -> Unit
+    ) {
         val answer = gemini.ask(prompt(pictures.size, language), pictures.map { it.jpeg })
         var found = splitPages(answer.text)
         if (pictures.size == 1 && found.isEmpty()) found = mapOf(1 to answer.text)
         // The page being written when the answer was cut off is not whole
         if (!answer.complete && found.isNotEmpty()) found = found - found.keys.max()
-        return pictures.mapIndexed { i, picture -> settle(gemini, picture, found[i + 1], language) }
+        // The good pages first, so that nothing is lost if the quota ends while the others are asked again
+        val (good, doubtful) = pictures.indices.partition { i ->
+            found[i + 1]?.let { quality(it, language.rightToLeft, pictures[i].inked) } == Quality.GOOD
+        }
+        good.forEach { ready(it, withoutStrays(found.getValue(it + 1))) }
+        doubtful.forEach { i -> settle(gemini, pictures[i], found[i + 1], language)?.let { ready(i, it) } }
     }
 
     /** Asks a doubtful page again, with other models, and at last in two halves. */
@@ -248,7 +261,8 @@ object PdfTranslator {
         fun judge(text: String) = quality(text, language.rightToLeft, picture.inked)
         var best = first?.takeIf { judge(it) != Quality.BAD }
         var attempt = 1
-        while ((best == null || judge(best) != Quality.GOOD) && attempt <= 2) {
+        // A page with a few words left is asked once more, a missing one twice: the free quota is small
+        while (attempt <= if (best == null) 2 else if (judge(best) == Quality.FLAWED) 1 else 0) {
             val again = gemini.ask(prompt(1, language), listOf(picture.jpeg), attempt++)
             val alone = splitPages(again.text)[1] ?: again.text
             if (again.complete && judge(alone) > (best?.let(::judge) ?: Quality.BAD)) best = alone
@@ -318,7 +332,7 @@ object PdfTranslator {
                 JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
             ).toString().toByteArray()
             val reasons = mutableListOf<String>()
-            for (round in 0..2) {
+            for (round in 0..3) {
                 val usable = models.filter { (resting[it] ?: 0L) < System.currentTimeMillis() }.ifEmpty { models }
                 // A second try on a page starts with another model
                 for (model in usable.indices.map { usable[(it + skip) % usable.size] }) {
@@ -341,7 +355,7 @@ object PdfTranslator {
                     if (code == 404 && models.size > 1) models = models - model
                     else resting[model] = System.currentTimeMillis() + 60_000
                 }
-                if (round < 2) delay(if (round == 0) 20_000L else 65_000L)
+                if (round < 3) delay(if (round == 0) 20_000L else 65_000L)
             }
             throw IOException(reasons.takeLast(models.size).joinToString(" | "))
         }

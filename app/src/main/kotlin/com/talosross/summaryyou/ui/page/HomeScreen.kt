@@ -395,6 +395,7 @@ fun HomeScreen(
 
                     DocumentActions(
                         settings = settings,
+                        onOpenSettings = { onNav(Nav.Settings(highlight = "ai")) },
                         pdf = urlOrText.takeIf {
                             it.startsWith("content://") && documentFilename?.endsWith(".pdf", true) == true
                         }?.toUri(),

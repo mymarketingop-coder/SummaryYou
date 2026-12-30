@@ -41,6 +41,7 @@ internal fun DocumentActions(
     pdf: Uri?,
     canSummarize: Boolean,
     onSummarizeArabic: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val state by PdfTranslator.state.collectAsState()
@@ -83,6 +84,9 @@ internal fun DocumentActions(
         ) { Text(stringResource(R.string.translate_to_arabic)) }
         if (needsKey) {
             Text(stringResource(R.string.translate_need_gemini), color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.translate_open_settings))
+            }
         }
         if (state.running) {
             LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())

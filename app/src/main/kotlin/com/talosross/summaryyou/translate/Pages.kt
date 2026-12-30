@@ -34,7 +34,11 @@ private val SCRIPTS = setOf(
     Character.UnicodeScript.HEBREW, Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED
 )
 
+// A name written in Arabic and then again as in the original: "ماري (Marie)"
+private val ORIGINAL = Regex("""(\p{IsArabic}[»"'’]?)\s*[(\[]\s*\p{IsLatin}[\p{IsLatin}\s'’.\-]*[)\]]""")
+
 private fun tidy(text: String) = text.replace(INVISIBLE, "").replace("**", "").replace(BEFORE_MARK, "")
+    .replace(ORIGINAL, "$1")
 
 /** Cuts an answer at its "@@PAGE n" lines; the key is n. */
 internal fun splitPages(answer: String): Map<Int, String> {
@@ -66,7 +70,7 @@ internal fun quality(section: String, arabic: Boolean, inked: Boolean): Quality 
     if (letters.length >= 40 && translated * 2 < letters.length) return Quality.BAD
     // Names and words still written as in the original
     val left = LATIN_WORD.findAll(text.replace(ADDRESS, "")).count()
-    return if (stray || left >= 2) Quality.FLAWED else Quality.GOOD
+    return if (stray || left >= 5) Quality.FLAWED else Quality.GOOD
 }
 
 /** Takes out the letters of writing systems that have nothing to do in the translation. */
@@ -82,9 +86,10 @@ internal fun numbered(pages: List<PageText>): List<PageText> {
     val read = pages.mapIndexedNotNull { i, page -> page.printedNumber.toIntOrNull()?.let { i to it - i } }
     val (shift, times) = read.groupingBy { it.second }.eachCount().maxByOrNull { it.value }
         ?.toPair() ?: return pages
-    if (times < 3) return pages
+    if (times < 2) return pages
     val agreeing = read.filter { it.second == shift }.map { it.first }
-    val span = agreeing.first()..agreeing.last()
+    // Chapter openings print no number: they get theirs too, up to the end of the book
+    val span = agreeing.first()..pages.lastIndex
     return pages.mapIndexed { i, page ->
         val missing = page.printedNumber.isEmpty() || page.printedNumber.toIntOrNull() != null
         if (i in span && missing) page.copy(printedNumber = (i + shift).toString()) else page

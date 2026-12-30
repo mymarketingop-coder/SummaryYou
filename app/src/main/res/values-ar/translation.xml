@@ -17,4 +17,5 @@
     <string name="translate_open">فتح الملف المترجم</string>
     <string name="translate_channel">ترجمة PDF</string>
     <string name="translate_done_channel">انتهت الترجمة</string>
+    <string name="translate_open_settings">أدخل المفتاح في الإعدادات</string>
 </resources>

@@ -41,7 +41,9 @@ class PagesTest {
         assertEquals(Quality.GOOD, quality("", arabic = true, inked = false))
         val arabic = "قال المؤلف إن أيام الحرية العظيمة قد أقبلت على الناس جميعا."
         assertEquals(Quality.GOOD, quality(arabic, arabic = true, inked = true))
-        assertEquals(Quality.FLAWED, quality("$arabic (Marie des Brotteaux)", arabic = true, inked = true))
+        assertEquals(listOf("ماري دي بروتو."), readPage("ماري دي بروتو (Marie des Brotteaux).").body.map { it.text })
+        val left = "$arabic the great days of freedom"
+        assertEquals(Quality.FLAWED, quality("$left had come again $arabic $arabic", arabic = true, inked = true))
     }
 
     @Test

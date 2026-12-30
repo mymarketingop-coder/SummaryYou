@@ -8,8 +8,11 @@ const CENTERED = /^((?:#+\s*)?)>>\s*/;
 // Any other writing system in a French or Arabic translation is a mistake of the service
 const STRAY = /(?![\p{Script=Latin}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Common}\p{Script=Inherited}])\p{L}/gu;
 
+// A name written in Arabic and then again as in the original: "ماري (Marie)"
+const ORIGINAL = /(\p{Script=Arabic}[»"'’]?)\s*[([]\s*\p{Script=Latin}[\p{Script=Latin}\s'’.\-]*[)\]]/gu;
+
 const tidy = text => text.replace(INVISIBLE, '').replaceAll('**', '')
-  .replace(/^[ \t>`'"*-]+(?=@@)/gm, '');
+  .replace(/^[ \t>`'"*-]+(?=@@)/gm, '').replace(ORIGINAL, '$1');
 
 /** Cuts an answer at its "@@PAGE n" lines. */
 export function splitPages(answer) {
@@ -38,7 +41,7 @@ export function quality(section, arabic, inked, source) {
     if (letters >= 40 && translated * 2 < letters) return BAD;
     // Names and words still written as in the original
     const left = text.replace(ADDRESS, '').match(/\p{Script=Latin}{3,}/gu)?.length ?? 0;
-    return stray || left >= 2 ? FLAWED : GOOD;
+    return stray || left >= 5 ? FLAWED : GOOD;
   }
   // Mostly the very words of the original: it was copied, not translated
   const words = text.toLowerCase().match(/\p{L}{5,}/gu) ?? [];
@@ -58,10 +61,11 @@ export function numbered(pages) {
   const times = new Map();
   for (const [, shift] of read) times.set(shift, (times.get(shift) ?? 0) + 1);
   const [shift, count] = [...times].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
-  if (count < 3) return pages;
+  if (count < 2) return pages;
   const agreeing = read.filter(entry => entry[1] === shift).map(entry => entry[0]);
   for (const [n, page] of pages) {
-    if (n >= Math.min(...agreeing) && n <= Math.max(...agreeing) && /^\d*$/.test(page.number)) page.number = String(n + shift);
+    // Chapter openings print no number: they get theirs too, up to the end of the book
+    if (n >= Math.min(...agreeing) && /^\d*$/.test(page.number)) page.number = String(n + shift);
   }
   return pages;
 }

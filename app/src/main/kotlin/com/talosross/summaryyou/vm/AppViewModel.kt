@@ -35,15 +35,8 @@ class AppViewModel @Inject constructor(
     private var modelRequestId: Long = 0
 
     init {
-        viewModelScope.launch {
-            val isOnboardingCompleted = userPreferencesRepository.preferencesFlow.map { it.isOnboarded}.first()
-
-            if (isOnboardingCompleted) {
-                _startDestination.value = Nav.Home
-            } else {
-                _startDestination.value = Nav.Onboarding
-            }
-        }
+        // Straight to the main screen: the key is entered in the settings
+        _startDestination.value = Nav.Home
     }
 
     val settingsUiState: StateFlow<SettingsUiState> =

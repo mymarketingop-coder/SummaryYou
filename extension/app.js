@@ -6,7 +6,7 @@ import { cut, measure } from './layout.js';
 pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
 
 const $ = id => document.getElementById(id);
-const PARALLEL = 3;
+const PARALLEL = 2;
 const LANGUAGES = {
   ar: { name: 'Modern Standard Arabic (العربية الفصحى), with no dialect words', rtl: true },
   fr: { name: 'French', rtl: false },
@@ -197,8 +197,8 @@ function request(count, language) {
     'Write these markers exactly as shown, each alone on its line, never translated. Return only this.';
 }
 
-/** One text per page, or null. A page that did not come back well is asked again alone. */
-async function translatePages(key, numbers, language, signal) {
+/** Hands over each page as soon as it is good; one that did not come back well is asked again alone. */
+async function translatePages(key, numbers, language, signal, ready) {
   const images = [];
   const originals = [];
   for (const number of numbers) {
@@ -210,24 +210,36 @@ async function translatePages(key, numbers, language, signal) {
   if (numbers.length === 1 && !found.size) found.set(1, answer.text);
   // The page being written when the answer was cut off is not whole
   if (!answer.complete) found.delete(Math.max(...found.keys()));
-  const result = [];
+  // The good pages first, so that nothing is lost if the quota ends while the others are asked again
+  const doubtful = [];
   for (const [i, number] of numbers.entries()) {
-    result.push(await settle(key, number, images[i], originals[i], found.get(i + 1), language, signal));
+    const text = found.get(i + 1);
+    const { inked, source } = originals[i];
+    if (text !== undefined && quality(text, LANGUAGES[language].rtl, inked, source) === GOOD) await ready(number, withoutStrays(text));
+    else doubtful.push(i);
   }
-  return result;
+  for (const i of doubtful) {
+    const text = await settle(key, numbers[i], images[i], originals[i], found.get(i + 1), language, signal);
+    if (text !== null) await ready(numbers[i], text);
+  }
 }
 
-/** Asks a doubtful page again, with other models, and at last in two halves. */
+/** Asks a doubtful page again, with other models, then in two halves, then by its own text. */
 async function settle(key, number, image, { inked, source }, first, language, signal) {
   const rtl = LANGUAGES[language].rtl;
   const judge = text => (text === undefined ? BAD : quality(text, rtl, inked, source));
-  const one = async (picture, attempt) => {
-    const answer = await ask(key, request(1, language), [picture], signal, waiting, attempt);
-    return answer.complete ? splitPages(answer.text).get(1) ?? answer.text : undefined;
+  let shorter = ''; // translated, but with less writing than expected
+  const one = async (prompt, pictures, attempt) => {
+    const answer = await ask(key, prompt, pictures, signal, waiting, attempt);
+    if (!answer.complete) return undefined;
+    const text = splitPages(answer.text).get(1) ?? answer.text;
+    if (quality(text, rtl, true, '') >= FLAWED && text.length > shorter.length) shorter = text;
+    return text;
   };
   let best = judge(first) === BAD ? undefined : first;
-  for (let attempt = 1; judge(best) < GOOD && attempt <= 2; attempt++) {
-    const again = await one(image, attempt);
+  // A page with a few words left is asked once more, a missing one twice: the free quota is small
+  for (let attempt = 1; attempt <= (best === undefined ? 2 : judge(best) === FLAWED ? 1 : 0); attempt++) {
+    const again = await one(request(1, language), [image], attempt);
     if (judge(again) > judge(best)) best = again;
   }
   if (best === undefined) {
@@ -236,16 +248,21 @@ async function settle(key, number, image, { inked, source }, first, language, si
     for (const half of await halves(number)) {
       let text;
       for (let attempt = 0; text === undefined && attempt < 2; attempt++) {
-        const answer = await one(half, attempt);
+        const answer = await one(request(1, language), [half], attempt);
         if (answer !== undefined && quality(answer, rtl, true, '') >= FLAWED) text = answer;
       }
-      if (text === undefined) return null;
+      if (text === undefined) break;
       texts.push(text);
     }
-    best = texts.join('\n');
-    if (judge(best) === BAD) return null;
+    if (texts.length === 2 && judge(texts.join('\n')) > BAD) best = texts.join('\n');
   }
-  return withoutStrays(best);
+  if (best === undefined && source.length > 100) {
+    // The pictures are refused: the text the file itself holds is sent instead
+    const text = await one(`${request(1, language)}\n\nThere is no picture: here is the text of the page.\n\n${source}`, [], 0);
+    if (judge(text) > BAD) best = text;
+  }
+  best ??= shorter || undefined;
+  return best === undefined ? null : withoutStrays(best);
 }
 
 async function translate(key, from, to, language, signal) {
@@ -257,7 +274,7 @@ async function translate(key, from, to, language, signal) {
     if (kept === undefined) {
       // Pages the previous version did well are not asked again
       const old = await load(id(n, 'page4'));
-      if (old !== undefined && quality(old, LANGUAGES[language].rtl, false, '') === GOOD) kept = old;
+      if (old !== undefined && quality(old, LANGUAGES[language].rtl, false, '') > BAD) kept = old;
     }
     if (kept !== undefined) texts.set(n, kept);
   }
@@ -277,16 +294,15 @@ async function translate(key, from, to, language, signal) {
     if (group && group.length < 4 && group.at(-1) === n - 1) group.push(n);
     else groups.push([n]);
   }
+  const ready = async (n, text) => {
+    texts.set(n, text);
+    await save(id(n), text);
+    report();
+  };
   try {
-    await together(groups.map(group => async () => {
-      const translated = await translatePages(key, group, language, signal);
-      for (const [i, n] of group.entries()) {
-        if (translated[i] === null) continue; // not kept: tried again the next time
-        texts.set(n, translated[i]);
-        await save(id(n), translated[i]);
-      }
-      report();
-    }));
+    await together(groups.map(group => () => translatePages(key, group, language, signal, ready)));
+    // Those still missing are asked once more, one at a time
+    for (const n of missing.filter(n => !texts.has(n))) await translatePages(key, [n], language, signal, ready);
   } finally {
     await showPages(texts, from, to, language);
   }
@@ -361,6 +377,8 @@ async function showPages(texts, from, to, language) {
   const measured = await layouts(from, to);
   const contents = new Map();
   for (let n = from; n <= to; n++) contents.set(n, readPage(texts.get(n) ?? ''));
+  // A number the file itself holds is exact; the others are deduced
+  for (const [n, content] of contents) content.number = measured.get(n).number ?? content.number;
   numbered(contents);
   for (let n = from; n <= to; n++) {
     const page = await book.pdf.getPage(n);
@@ -417,12 +435,11 @@ async function showPages(texts, from, to, language) {
 
 /**
  * Letters like those of the original (Arabic ones a little larger, as printers set them), made
- * smaller only when the page would overflow, so that the pages look alike.
+ * smaller only when the page would overflow, so that each page stays on its own sheet.
  */
 function fit(sheet, text, layout, language) {
   const usual = layout.size ?? layout.width * 0.02;
   const start = usual * (LANGUAGES[language].rtl ? 1.15 : 1);
-  const smallest = Math.min(usual * 0.55, 6.5);
   const used = () => {
     const main = [...text.children].filter(c => !c.classList.contains('notes'));
     const notes = text.querySelector('.notes');
@@ -432,12 +449,13 @@ function fit(sheet, text, layout, language) {
   const set = points => { sheet.style.fontSize = `${points}pt`; };
   let points = start;
   set(points);
-  while (points > smallest && used() > text.clientHeight) set(points -= 0.3);
-  // Even small letters are not enough: the sheet grows and prints on two
-  if (used() > text.clientHeight) {
-    sheet.style.height = 'auto';
-    sheet.style.minHeight = `${layout.height - 1}pt`;
+  while (points > usual * 0.55 && used() > text.clientHeight) set(points -= 0.3);
+  // Still too long: smaller pictures, then smaller letters, never a second sheet
+  const images = [...text.querySelectorAll('img')];
+  for (let share = 0.85; share > 0.35 && used() > text.clientHeight; share -= 0.15) {
+    for (const image of images) image.style.maxHeight = `${layout.height * share * 0.6}pt`;
   }
+  while (points > 3 && used() > text.clientHeight) set(points -= 0.3);
 }
 
 async function summarize(key, from, to, language, signal) {

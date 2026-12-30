@@ -33,7 +33,7 @@ export async function ask(key, prompt, images, signal, onWait = () => {}, skip =
   const plain = { contents: [{ parts }] };
   const quick = { ...plain, generationConfig: { thinkingConfig: { thinkingLevel: 'low' } } };
   let reason = '';
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 4; round++) {
     const awake = models.filter(model => (resting.get(model) ?? 0) < Date.now());
     const usable = awake.length ? awake : models;
     // A second try on a page starts with another model
@@ -54,10 +54,13 @@ export async function ask(key, prompt, images, signal, onWait = () => {}, skip =
       if (code === 404 && models.length > 1) models = models.filter(other => other !== model);
       else resting.set(model, Date.now() + 60000);
     }
-    if (round < 2) {
+    if (round < 3) {
       onWait();
       await wait(round === 0 ? 20000 : 65000, signal);
     }
+  }
+  if (/quota|429|exhausted/i.test(reason)) {
+    throw new Error('Le quota gratuit de Google est épuisé pour le moment. Relancez plus tard ou demain.');
   }
   throw new Error(reason);
 }

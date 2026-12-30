@@ -63,6 +63,12 @@ export async function measure(page) {
       layout.fill = clamp((Math.max(...body.map(p => p.bottom)) - layout.top) / (height - 2 * height * 0.085), 0, 1);
     }
   }
+  // The printed page number: digits alone at the head or the foot, the lowest first
+  layout.number = items
+    .filter(item => /^\s*\d{1,4}\s*$/.test(item.str))
+    .map(item => ({ text: item.str.trim(), y: viewport.convertToViewportPoint(item.transform[4], item.transform[5])[1] }))
+    .filter(item => item.y < height * 0.08 || item.y > height * 0.88)
+    .sort((a, b) => b.y - a.y)[0]?.text;
   const rects = await pictureRects(page, viewport);
   if (layout.fill === null) {
     // A title page or a dedication starts where it does in the original

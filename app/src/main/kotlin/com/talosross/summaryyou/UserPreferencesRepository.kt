@@ -28,7 +28,7 @@ data class UserPreferences(
     val theme: Int = 0,
     val baseUrl: String = "",
     val apiKey: String = "",
-    val aiProvider: String = AIProvider.OPENAI.name,
+    val aiProvider: String = AIProvider.GEMINI.name,
     val model: String = "",
     val showLength: Boolean = true,
     val summaryLength: String = SummaryLength.MEDIUM.name,

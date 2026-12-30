@@ -209,7 +209,7 @@ object BookWriter {
 
         /** Draws one page of the original and returns the number of the last sheet used. */
         fun draw(translated: PageText): Int {
-            var page = open(translated)
+            val page = open(translated)
             // A page without writing, or one that could not be translated, is shown as it is
             if (translated.body.none { it.text.isNotBlank() } && translated.notes.isEmpty()) {
                 page.canvas.drawBitmap(image, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), smooth)
@@ -234,22 +234,20 @@ object BookWriter {
             }
             var total = needed()
             // Smaller letters first, then smaller pictures
-            while (total > bottom - top && (size > usual * 0.55f || shrink > 0.6f)) {
-                if (size > usual * 0.55f) size -= 0.3f * unit else shrink -= 0.1f
+            while (total > bottom - top && (size > usual * 0.45f || shrink > 0.4f)) {
+                if (size > usual * 0.45f) size -= 0.3f * unit else shrink -= 0.1f
                 total = needed()
             }
+            // One sheet for one page of the original: what still does not fit is drawn smaller
+            val scale = minOf(1f, (bottom - top) / total)
+            page.canvas.scale(scale, scale, width / 2f, top)
+            val foot = top + (bottom - top) / scale
             var y = top
-            fun turn() {
-                document.finishPage(page)
-                page = open(translated)
-                y = top
-            }
 
             fun place(item: Item, gap: Float) {
                 val picture = item.picture
                 val layout = item.text
                 if (picture != null) {
-                    if (y + item.height > bottom + 1 && y > top) turn()
                     val x = (width - item.width) / 2
                     page.canvas.drawBitmap(picture, null, RectF(x, y, x + item.width, y + item.height), smooth)
                     y += item.height + gap * 0.6f
@@ -257,35 +255,18 @@ object BookWriter {
                     rule(page.canvas, y + gap / 2, textWidth.toFloat())
                     y += gap
                 } else {
-                    var from = 0
-                    while (from < layout.lineCount) {
-                        val first = layout.getLineTop(from)
-                        var end = from
-                        while (end < layout.lineCount && y + layout.getLineBottom(end) - first <= bottom + 1) end++
-                        if (end == from) {
-                            if (y > top) {
-                                turn()
-                                continue
-                            }
-                            end = from + 1
-                        }
-                        val high = layout.getLineBottom(end - 1) - first
-                        page.canvas.save()
-                        page.canvas.translate(leftMargin, y - first)
-                        page.canvas.clipRect(0, first, textWidth, first + high)
-                        layout.draw(page.canvas)
-                        page.canvas.restore()
-                        y += high
-                        from = end
-                    }
-                    y += gap * 0.4f
+                    page.canvas.save()
+                    page.canvas.translate(leftMargin, y)
+                    layout.draw(page.canvas)
+                    page.canvas.restore()
+                    y += layout.height + gap * 0.4f
                 }
             }
 
             body.forEach { place(it, size) }
             if (notes.isNotEmpty()) {
                 // Footnotes sit at the foot of the page, as in a book
-                y = maxOf(y + size * 0.5f, bottom - heightOf(notes, size * 0.8f) - size)
+                y = maxOf(y + size * 0.5f, foot - heightOf(notes, size * 0.8f) - size)
                 rule(page.canvas, y, textWidth / 3f)
                 y += size
                 notes.forEach { place(it, size * 0.8f) }

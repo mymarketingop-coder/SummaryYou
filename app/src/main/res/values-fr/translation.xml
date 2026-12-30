@@ -17,4 +17,5 @@
     <string name="translate_open">Ouvrir le PDF traduit</string>
     <string name="translate_channel">Traduction de PDF</string>
     <string name="translate_done_channel">Traduction terminée</string>
+    <string name="translate_open_settings">Saisir ma clé dans les réglages</string>
 </resources>
