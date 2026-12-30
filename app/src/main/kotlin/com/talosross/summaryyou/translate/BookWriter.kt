@@ -59,13 +59,14 @@ object BookWriter {
             ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { file ->
                 PdfRenderer(file).use { pdf ->
                     val looks = bookLooks(pdf)
-                    pages.forEachIndexed { i, section ->
+                    val contents = numbered(pages.map { readPage(it.orEmpty()) })
+                    contents.forEachIndexed { i, content ->
                         pdf.openPage(i).use { page ->
                             val image = picture(page)
                             val sheet = Sheet(
                                 document, page.width, page.height, rightToLeft, fonts, image, looks[i], number
                             )
-                            number = sheet.draw(readPage(section.orEmpty()))
+                            number = sheet.draw(content)
                         }
                     }
                 }

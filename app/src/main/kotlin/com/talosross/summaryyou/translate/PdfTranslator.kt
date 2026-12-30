@@ -2,6 +2,7 @@ package com.talosross.summaryyou.translate
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -37,6 +38,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 enum class TargetLanguage(val code: String, val promptName: String, val rightToLeft: Boolean) {
     FRENCH("fr", "French", false),
@@ -118,9 +120,16 @@ object PdfTranslator {
         gemini: Gemini
     ): List<String?> = coroutineScope {
         val pages = pdf.pageCount
-        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_v4")
+        val done = File(app.filesDir, "translations/${name.hashCode()}_${size}_${language.code}_v5")
         done.mkdirs()
         fun kept(page: Int) = File(done, "$page.txt")
+        val before = File(done.path.removeSuffix("_v5") + "_v4")
+        for (page in 0 until pages) {
+            val old = File(before, "$page.txt")
+            if (!kept(page).exists() && old.exists() &&
+                quality(old.readText(), language.rightToLeft, false) == Quality.GOOD
+            ) old.copyTo(kept(page))
+        }
         fun report() {
             val ready = (0 until pages).count { kept(it).exists() }
             _state.value = TranslationState(
@@ -200,15 +209,22 @@ object PdfTranslator {
             "sentence cut at the edge of a page must read naturally in its two parts. " +
             "Start every page, even a blank one, with a line '@@PAGE k', k being 1 to $count. " +
             "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the " +
-            "running header. Then the main text: '# ' for chapter titles and the large title of a title page only, '## ' for section titles, '- ' " +
+            "running header: never forget the page number, at the top or at the foot. Then the main text: '# ' for chapter titles and the large title of a title page only, '## ' for section titles, '- ' " +
             "for list items, one '| cell | cell |' line per table row, one line per paragraph, and '@@RULE' " +
             "where a horizontal line separates parts of the text. " +
             "Put '>> ' at the start of every line that is centred on the page. " +
             "Where a photograph, logo, drawing, map or chart stands, put a line '@@PHOTO ymin xmin ymax xmax' with " +
             "its box in thousandths of the page, in its place among the paragraphs. The writing that is part of " +
             "a picture or logo stays in the picture: do not write it again. " +
-            "Use no other writing system than that of ${language.promptName}, except for names printed in " +
-            "Latin letters. Never add notes, brackets, explanations or a second version of a sentence. " +
+            "Use no other writing system than that of ${language.promptName}. Never add notes, brackets, " +
+            "explanations or a second version of a sentence. " +
+            (if (language.rightToLeft) {
+                "Translate every word, also in quotations, titles and capitals, and write every name of a " +
+                    "person or place in Arabic letters only, never followed by its original spelling; only web " +
+                    "and e-mail addresses stay in Latin letters. "
+            } else {
+                ""
+            }) +
             "If the page has footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, " +
             "with the same reference marks. Write these markers exactly as shown, each alone on its line, never " +
             "translated. Return only this."
@@ -224,16 +240,53 @@ object PdfTranslator {
         if (pictures.size == 1 && found.isEmpty()) found = mapOf(1 to answer.text)
         // The page being written when the answer was cut off is not whole
         if (!answer.complete && found.isNotEmpty()) found = found - found.keys.max()
-        return pictures.mapIndexed { i, picture ->
-            fun good(text: String) = isTranslated(text, language.rightToLeft, picture.inked)
-            var text = found[i + 1]?.takeIf(::good)
-            var attempt = 1
-            while (text == null && attempt <= 2) {
-                val again = gemini.ask(prompt(1, language), listOf(picture.jpeg), attempt++)
-                val alone = splitPages(again.text)[1] ?: again.text
-                if (again.complete && good(alone)) text = alone
+        return pictures.mapIndexed { i, picture -> settle(gemini, picture, found[i + 1], language) }
+    }
+
+    /** Asks a doubtful page again, with other models, and at last in two halves. */
+    private suspend fun settle(gemini: Gemini, picture: Picture, first: String?, language: TargetLanguage): String? {
+        fun judge(text: String) = quality(text, language.rightToLeft, picture.inked)
+        var best = first?.takeIf { judge(it) != Quality.BAD }
+        var attempt = 1
+        while ((best == null || judge(best) != Quality.GOOD) && attempt <= 2) {
+            val again = gemini.ask(prompt(1, language), listOf(picture.jpeg), attempt++)
+            val alone = splitPages(again.text)[1] ?: again.text
+            if (again.complete && judge(alone) > (best?.let(::judge) ?: Quality.BAD)) best = alone
+        }
+        // A page the service cuts off or refuses as a whole often passes in two halves
+        return (best ?: inHalves(gemini, picture, language))?.let(::withoutStrays)
+    }
+
+    private suspend fun inHalves(gemini: Gemini, picture: Picture, language: TargetLanguage): String? {
+        val texts = halves(picture.jpeg).map { half ->
+            var text: String? = null
+            var attempt = 0
+            while (text == null && attempt < 2) {
+                val answer = gemini.ask(prompt(1, language), listOf(half), attempt++)
+                val alone = splitPages(answer.text)[1] ?: answer.text
+                if (answer.complete && quality(alone, language.rightToLeft, true) != Quality.BAD) text = alone
             }
-            text
+            text ?: return null
+        }
+        return texts.joinToString("\n")
+    }
+
+    /** The page cut at its emptiest row near the middle, so that no line of writing is split. */
+    private fun halves(jpeg: String): List<String> {
+        val bytes = Base64.decode(jpeg, Base64.NO_WRAP)
+        val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val row = IntArray(image.width)
+        val middle = image.height / 2
+        val cut = (image.height * 35 / 100 until image.height * 65 / 100).minByOrNull { y ->
+            image.getPixels(row, 0, image.width, 0, y, image.width, 1)
+            // Among equally empty rows the one nearest the middle
+            row.count { Color.red(it) < 140 } * image.height + abs(y - middle)
+        } ?: middle
+        return listOf(0 to cut, cut to image.height - cut).map { (top, height) ->
+            val part = Bitmap.createBitmap(image, 0, top, image.width, height)
+            val out = ByteArrayOutputStream()
+            part.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }
     }
 

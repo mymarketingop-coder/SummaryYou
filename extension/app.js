@@ -1,6 +1,6 @@
 import * as pdfjs from './lib/pdf.min.mjs';
 import { ask } from './gemini.js';
-import { element, isTranslated, readPage, splitPages } from './pages.js';
+import { BAD, FLAWED, GOOD, element, numbered, quality, readPage, splitPages, withoutStrays } from './pages.js';
 import { cut, measure } from './layout.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
@@ -84,8 +84,8 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
   });
 }
 
-/** One page as a JPEG picture, so that scanned books work too. */
-async function picture(number) {
+/** One page drawn as sent to the service. */
+async function drawn(number) {
   const page = await book.pdf.getPage(number);
   const base = page.getViewport({ scale: 1 });
   const viewport = page.getViewport({ scale: Math.min(1100 / base.width, 1600 / base.height) });
@@ -94,9 +94,33 @@ async function picture(number) {
   canvas.height = Math.round(viewport.height);
   // "print" also draws when the tab is not the one in front
   await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, intent: 'print' }).promise;
-  const data = canvas.toDataURL('image/jpeg', 0.7).split(',')[1];
   page.cleanup();
-  return data;
+  return canvas;
+}
+const jpeg = (canvas, fineness = 0.7) => canvas.toDataURL('image/jpeg', fineness).split(',')[1];
+const picture = async number => jpeg(await drawn(number));
+
+/** The page cut at its emptiest row near the middle, so that no line of writing is split. */
+async function halves(number) {
+  const canvas = await drawn(number);
+  const { width, height } = canvas;
+  const dots = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+  let cut = Math.round(height / 2);
+  let least = Infinity;
+  for (let y = Math.round(height * 0.35); y < height * 0.65; y++) {
+    let dark = 0;
+    for (let x = 0; x < width; x++) if (dots[(y * width + x) * 4] < 140) dark++;
+    // Among equally empty rows the one nearest the middle
+    const score = dark * height + Math.abs(y - height / 2);
+    if (score < least) { least = score; cut = y; }
+  }
+  return [[0, cut], [cut, height - cut]].map(([top, high]) => {
+    const part = document.createElement('canvas');
+    part.width = width;
+    part.height = high;
+    part.getContext('2d').drawImage(canvas, 0, top, width, high, 0, 0, width, high);
+    return jpeg(part, 0.8);
+  });
 }
 
 /** Whether something is written or drawn on the page, and the text the file holds for it. */
@@ -157,15 +181,18 @@ function request(count, language) {
     'never summarize, skip or add anything, and leave no sentence in the original language. Keep the pages strictly ' +
     'apart: never move text from one page to another; a sentence cut at the edge of a page must read naturally in ' +
     `its two parts. Start every page, even a blank one, with a line '@@PAGE k', k being 1 to ${count}. ` +
-    "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the running header. " +
+    "Then, if the page shows them, '@@NUMBER' and the printed page number, and '@@HEADER' and the running header: never forget the page number, at the top or at the foot. " +
     "Then the main text: '# ' for chapter titles and the large title of a title page only, '## ' for section titles, '- ' for list items, one " +
     "'| cell | cell |' line per table row, one line per paragraph, and '@@RULE' where a horizontal line " +
     "separates parts of the text. Put '>> ' at the start of every line that is centred on the page. " +
     "Where a photograph, logo, drawing, map or chart stands, put a line '@@PHOTO ymin xmin " +
     "ymax xmax' with its box in thousandths of the page, in its place among the paragraphs. The writing that " +
     "is part of a picture or logo stays in the picture: do not write it again. Use no other writing system than " +
-    `that of ${LANGUAGES[language].name}, except for names printed in Latin letters. Never add notes, brackets, ` +
-    "explanations or a second version of a sentence. If the page has " +
+    `that of ${LANGUAGES[language].name}. Never add notes, brackets, explanations or a second version of a sentence. ` +
+    (LANGUAGES[language].rtl ? 'Translate every word, also in quotations, titles and capitals, and write every name ' +
+      'of a person or place in Arabic letters only, never followed by its original spelling; only web and e-mail ' +
+      'addresses stay in Latin letters. ' : '') +
+    "If the page has " +
     "footnotes or annexes set apart at its foot, put a line '@@NOTES' and then them, with the same reference marks. " +
     'Write these markers exactly as shown, each alone on its line, never translated. Return only this.';
 }
@@ -178,33 +205,60 @@ async function translatePages(key, numbers, language, signal) {
     images.push(await picture(number));
     originals.push(await original(number));
   }
-  const good = (text, i) => text !== undefined &&
-    isTranslated(text, LANGUAGES[language].rtl, originals[i].inked, originals[i].source);
-
   const answer = await ask(key, request(numbers.length, language), images, signal, waiting);
   const found = splitPages(answer.text);
   if (numbers.length === 1 && !found.size) found.set(1, answer.text);
   // The page being written when the answer was cut off is not whole
   if (!answer.complete) found.delete(Math.max(...found.keys()));
   const result = [];
-  for (const [i] of numbers.entries()) {
-    let text = good(found.get(i + 1), i) ? found.get(i + 1) : null;
-    for (let attempt = 1; text === null && attempt <= 2; attempt++) {
-      const again = await ask(key, request(1, language), [images[i]], signal, waiting, attempt);
-      const alone = splitPages(again.text).get(1) ?? again.text;
-      if (again.complete && good(alone, i)) text = alone;
-    }
-    result.push(text);
+  for (const [i, number] of numbers.entries()) {
+    result.push(await settle(key, number, images[i], originals[i], found.get(i + 1), language, signal));
   }
   return result;
 }
 
+/** Asks a doubtful page again, with other models, and at last in two halves. */
+async function settle(key, number, image, { inked, source }, first, language, signal) {
+  const rtl = LANGUAGES[language].rtl;
+  const judge = text => (text === undefined ? BAD : quality(text, rtl, inked, source));
+  const one = async (picture, attempt) => {
+    const answer = await ask(key, request(1, language), [picture], signal, waiting, attempt);
+    return answer.complete ? splitPages(answer.text).get(1) ?? answer.text : undefined;
+  };
+  let best = judge(first) === BAD ? undefined : first;
+  for (let attempt = 1; judge(best) < GOOD && attempt <= 2; attempt++) {
+    const again = await one(image, attempt);
+    if (judge(again) > judge(best)) best = again;
+  }
+  if (best === undefined) {
+    // A page the service cuts off or refuses as a whole often passes in two halves
+    const texts = [];
+    for (const half of await halves(number)) {
+      let text;
+      for (let attempt = 0; text === undefined && attempt < 2; attempt++) {
+        const answer = await one(half, attempt);
+        if (answer !== undefined && quality(answer, rtl, true, '') >= FLAWED) text = answer;
+      }
+      if (text === undefined) return null;
+      texts.push(text);
+    }
+    best = texts.join('\n');
+    if (judge(best) === BAD) return null;
+  }
+  return withoutStrays(best);
+}
+
 async function translate(key, from, to, language, signal) {
   const total = to - from + 1;
-  const id = n => `${book.name}|${book.size}|${language}|page4|${n}`;
+  const id = (n, version = 'page5') => `${book.name}|${book.size}|${language}|${version}|${n}`;
   const texts = new Map();
   for (let n = from; n <= to; n++) {
-    const kept = await load(id(n));
+    let kept = await load(id(n));
+    if (kept === undefined) {
+      // Pages the previous version did well are not asked again
+      const old = await load(id(n, 'page4'));
+      if (old !== undefined && quality(old, LANGUAGES[language].rtl, false, '') === GOOD) kept = old;
+    }
     if (kept !== undefined) texts.set(n, kept);
   }
   const report = () => progress(texts.size, total, `${texts.size} pages traduites sur ${total}`);
@@ -305,10 +359,13 @@ async function showPages(texts, from, to, language) {
   await Promise.all([document.fonts.load('12pt Amiri'), document.fonts.load('bold 12pt Amiri')]);
   const paper = new Map();
   const measured = await layouts(from, to);
+  const contents = new Map();
+  for (let n = from; n <= to; n++) contents.set(n, readPage(texts.get(n) ?? ''));
+  numbered(contents);
   for (let n = from; n <= to; n++) {
     const page = await book.pdf.getPage(n);
     const layout = measured.get(n);
-    const content = readPage(texts.get(n) ?? '');
+    const content = contents.get(n);
     const sheet = document.createElement('article');
     sheet.className = 'sheet page';
     sheet.dir = LANGUAGES[language].rtl ? 'rtl' : 'ltr';

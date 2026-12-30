@@ -1,8 +1,6 @@
 package com.talosross.summaryyou.translate
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PagesTest {
@@ -38,10 +36,18 @@ class PagesTest {
     @Test
     fun `a page left empty or in its own language is not translated`() {
         val english = "The author said that the great days of freedom had come to everyone."
-        assertFalse(isTranslated(english, arabic = true, inked = true))
-        assertFalse(isTranslated("", arabic = true, inked = true))
-        assertTrue(isTranslated("", arabic = true, inked = false))
-        assertTrue(isTranslated("قال المؤلف إن أيام الحرية العظيمة قد أقبلت على الناس جميعا.", true, true))
+        assertEquals(Quality.BAD, quality(english, arabic = true, inked = true))
+        assertEquals(Quality.BAD, quality("", arabic = true, inked = true))
+        assertEquals(Quality.GOOD, quality("", arabic = true, inked = false))
+        val arabic = "قال المؤلف إن أيام الحرية العظيمة قد أقبلت على الناس جميعا."
+        assertEquals(Quality.GOOD, quality(arabic, arabic = true, inked = true))
+        assertEquals(Quality.FLAWED, quality("$arabic (Marie des Brotteaux)", arabic = true, inked = true))
+    }
+
+    @Test
+    fun `missing page numbers follow from the others`() {
+        val pages = listOf("", "@@NUMBER 2", "@@NUMBER 3", "no number", "@@NUMBER 5").map(::readPage)
+        assertEquals(listOf("", "2", "3", "4", "5"), numbered(pages).map { it.printedNumber })
     }
 
     @Test
@@ -49,6 +55,6 @@ class PagesTest {
         val page = readPage(">> # Chaos\n# >> Signs\nText")
         assertEquals(listOf(true, true, false), page.body.map { it.centered })
         assertEquals(listOf("Chaos", "Signs", "Text"), page.body.map { it.text })
-        assertFalse(isTranslated("قال ใคร ไม่ المؤلف", arabic = true, inked = true))
+        assertEquals(Quality.FLAWED, quality("قال ใคร ไม่ المؤلف قال المؤلف إن", arabic = true, inked = true))
     }
 }

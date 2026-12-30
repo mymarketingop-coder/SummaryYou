@@ -46,14 +46,49 @@ internal fun splitPages(answer: String): Map<Int, String> {
     }.toMap()
 }
 
-/** Whether a page really came back translated; [inked] says that the original is not blank. */
-internal fun isTranslated(section: String, arabic: Boolean, inked: Boolean): Boolean {
+/** How well a page came back: BAD is not a translation, FLAWED has a few things left to mend. */
+internal enum class Quality { BAD, FLAWED, GOOD }
+
+private val ADDRESS = Regex("""(https?://|www\.)\S+|\S+@\S+""")
+private val LATIN_WORD = Regex("""\p{IsLatin}{3,}""")
+
+/** [inked] says that the original is not blank. */
+internal fun quality(section: String, arabic: Boolean, inked: Boolean): Quality {
     val page = readPage(section)
-    val letters = (page.body + page.notes).flatMap { block -> block.text.filter { it.isLetter() }.toList() }
-    if (letters.isEmpty()) return !inked || page.body.any { it.kind == BlockKind.PHOTO }
-    if (letters.any { Character.UnicodeScript.of(it.code) !in SCRIPTS }) return false
-    if (!arabic || letters.size < 40) return true
-    return letters.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.ARABIC } * 2 >= letters.size
+    val text = (page.body + page.notes).joinToString(" ") { it.text }
+    val letters = text.filter { it.isLetter() }
+    if (letters.isEmpty()) {
+        return if (!inked || page.body.any { it.kind == BlockKind.PHOTO }) Quality.GOOD else Quality.BAD
+    }
+    val stray = letters.any { Character.UnicodeScript.of(it.code) !in SCRIPTS }
+    if (!arabic) return if (stray) Quality.FLAWED else Quality.GOOD
+    val translated = letters.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.ARABIC }
+    if (letters.length >= 40 && translated * 2 < letters.length) return Quality.BAD
+    // Names and words still written as in the original
+    val left = LATIN_WORD.findAll(text.replace(ADDRESS, "")).count()
+    return if (stray || left >= 2) Quality.FLAWED else Quality.GOOD
+}
+
+/** Takes out the letters of writing systems that have nothing to do in the translation. */
+internal fun withoutStrays(section: String) = section.filterNot {
+    it.isLetter() && Character.UnicodeScript.of(it.code) !in SCRIPTS
+}
+
+/**
+ * The service sometimes forgets a page number. Those it did read tell how the printed numbers follow
+ * the pages of the file, which gives the missing ones.
+ */
+internal fun numbered(pages: List<PageText>): List<PageText> {
+    val read = pages.mapIndexedNotNull { i, page -> page.printedNumber.toIntOrNull()?.let { i to it - i } }
+    val (shift, times) = read.groupingBy { it.second }.eachCount().maxByOrNull { it.value }
+        ?.toPair() ?: return pages
+    if (times < 3) return pages
+    val agreeing = read.filter { it.second == shift }.map { it.first }
+    val span = agreeing.first()..agreeing.last()
+    return pages.mapIndexed { i, page ->
+        val missing = page.printedNumber.isEmpty() || page.printedNumber.toIntOrNull() != null
+        if (i in span && missing) page.copy(printedNumber = (i + shift).toString()) else page
+    }
 }
 
 /** Reads the simple markup of one translated page. */

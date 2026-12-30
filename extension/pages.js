@@ -21,21 +21,49 @@ export function splitPages(answer) {
   ]));
 }
 
-/** Whether a page really came back translated. */
-export function isTranslated(section, arabic, inked, source) {
+const ADDRESS = /(https?:\/\/|www\.)\S+|\S+@\S+/g;
+export const BAD = 0, FLAWED = 1, GOOD = 2;
+
+/** How well a page came back: BAD is not a translation, FLAWED has a few things left to mend. */
+export function quality(section, arabic, inked, source) {
   const page = readPage(section);
   const text = [...page.body, ...page.notes].map(block => block.text).join(' ');
   const letters = text.match(/\p{L}/gu)?.length ?? 0;
-  if (!letters) return !inked || page.body.some(block => block.kind === 'photo');
+  if (!letters) return !inked || page.body.some(block => block.kind === 'photo') ? GOOD : BAD;
   // Much less writing than the original holds: a part was left out
-  if (letters < (source.match(/\p{L}/gu)?.length ?? 0) * 0.3) return false;
-  if ((text.match(STRAY) ?? []).some(letter => !source.includes(letter))) return false;
-  if (letters < 40) return true;
-  if (arabic) return (text.match(/\p{Script=Arabic}/gu)?.filter(c => /\p{L}/u.test(c)).length ?? 0) * 2 >= letters;
+  if (letters < (source.match(/\p{L}/gu)?.length ?? 0) * 0.3) return BAD;
+  const stray = (text.match(STRAY) ?? []).some(letter => !source.includes(letter));
+  if (arabic) {
+    const translated = text.match(/\p{Script=Arabic}/gu)?.filter(c => /\p{L}/u.test(c)).length ?? 0;
+    if (letters >= 40 && translated * 2 < letters) return BAD;
+    // Names and words still written as in the original
+    const left = text.replace(ADDRESS, '').match(/\p{Script=Latin}{3,}/gu)?.length ?? 0;
+    return stray || left >= 2 ? FLAWED : GOOD;
+  }
   // Mostly the very words of the original: it was copied, not translated
   const words = text.toLowerCase().match(/\p{L}{5,}/gu) ?? [];
   const known = new Set(source.toLowerCase().match(/\p{L}{5,}/gu));
-  return words.length < 30 || words.filter(word => known.has(word)).length < words.length * 0.8;
+  if (words.length >= 30 && words.filter(word => known.has(word)).length >= words.length * 0.8) return BAD;
+  return stray ? FLAWED : GOOD;
+}
+
+export const withoutStrays = section => section.replace(STRAY, '');
+
+/**
+ * The service sometimes forgets a page number. Those it did read tell how the printed numbers follow
+ * the pages of the file, which gives the missing ones. Takes and changes a Map of page number to content.
+ */
+export function numbered(pages) {
+  const read = [...pages].filter(([, page]) => /^\d+$/.test(page.number)).map(([n, page]) => [n, page.number - n]);
+  const times = new Map();
+  for (const [, shift] of read) times.set(shift, (times.get(shift) ?? 0) + 1);
+  const [shift, count] = [...times].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  if (count < 3) return pages;
+  const agreeing = read.filter(entry => entry[1] === shift).map(entry => entry[0]);
+  for (const [n, page] of pages) {
+    if (n >= Math.min(...agreeing) && n <= Math.max(...agreeing) && /^\d*$/.test(page.number)) page.number = String(n + shift);
+  }
+  return pages;
 }
 
 export function readPage(section) {
